@@ -14,6 +14,7 @@
           filter:blur(30px) saturate(1.15);opacity:.22;transform:scale(1.12)}
   #hud{position:fixed;left:0;right:0;top:0;padding:14px;display:flex;justify-content:space-between;
        align-items:center;z-index:5;gap:8px}
+  body.char #hud{display:none!important}
   .pill{color:var(--cream);background:rgba(14,35,24,.72);padding:11px 16px;border-radius:999px;font-size:1rem;
         font-weight:600;text-decoration:none;border:1px solid rgba(233,181,72,.3);font-family:inherit;cursor:pointer;
         backdrop-filter:blur(6px)}
@@ -90,7 +91,10 @@
     const modelOverride = params.get("model");
     const charName = params.get("name");
     const isChar = !!modelOverride;
-    if (isChar) document.getElementById("hud").style.display = "none";
+    if (isChar) {
+      document.body.classList.add("char");
+      document.getElementById("hud").style.display = "none";
+    }
 
     const audio   = document.getElementById("narration");
     const modelEl = document.getElementById("model");
