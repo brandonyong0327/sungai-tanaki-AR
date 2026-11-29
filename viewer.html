@@ -95,6 +95,10 @@
       document.body.classList.add("char");
       document.getElementById("hud").style.display = "none";
     }
+    // 各角色原始模型高度中心（缩放 0.72、抬高 0.1 后的世界 Y），用于把身体对准镜头中心
+    const CHAR_SCALE = 0.72, CHAR_Y = 0.1;
+    const charRawCenter = /ina/i.test(charName || "") ? 0.765 : 0.615;
+    const charCenterY = CHAR_Y + CHAR_SCALE * charRawCenter;
 
     const audio   = document.getElementById("narration");
     const modelEl = document.getElementById("model");
@@ -159,12 +163,12 @@
       if (!obj || !cam3) return;
       sceneEl.object3D.updateMatrixWorld(true);
 
-      // 角色模式：蒙皮绑定包围盒不准，用固定全身取景，避免模型被裁或偏小
+      // 角色模式：固定全身取景，模型居中放大，避免被裁或偏小
       if (isChar) {
-        orbit.tx = 0; orbit.ty = 0.8; orbit.tz = 0;
-        baseDist = 2.1;
-        orbit.min = 0.8; orbit.max = 5;
-        if (!userZoom) { orbit.dist = 2.1; orbit.az = 0; orbit.el = 16; }
+        orbit.tx = 0; orbit.ty = charCenterY; orbit.tz = 0;
+        baseDist = 1.75;
+        orbit.min = 0.7; orbit.max = 4;
+        if (!userZoom) { orbit.dist = 1.75; orbit.az = 0; orbit.el = 10; }
         camReady = true;
         applyCam();
         return;
@@ -361,6 +365,13 @@
       noteEl.style.display = "block";
       noteEl.innerHTML = T.loading;
       modelEl.setAttribute("visible", "true");
+      if (isChar) {
+        modelEl.setAttribute("scale", `${CHAR_SCALE} ${CHAR_SCALE} ${CHAR_SCALE}`);
+        modelEl.setAttribute("position", `0 ${CHAR_Y} 0`);
+      } else {
+        modelEl.setAttribute("scale", "0.55 0.55 0.55");
+        modelEl.setAttribute("position", "0 0.24 0");
+      }
       modelEl.setAttribute("src", modelOverride || p.model);
       camReady = false; userZoom = false;
       turntable.object3D.rotation.y = 0;
