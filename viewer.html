@@ -199,6 +199,8 @@
     function solidify(obj) {
       obj.traverse(n => {
         if (!n.isMesh) return;
+        // 蒙皮网格包围球不随骨骼动作更新，旋转/拉近时会被误剔除导致角色消失
+        n.frustumCulled = false;
         const mats = Array.isArray(n.material) ? n.material : [n.material];
         mats.forEach(m => {
           if (!m) return;
