@@ -511,7 +511,7 @@
 </div>
 
 <audio id="sampleAudio" preload="none"></audio>
-<script src="config.js?v=48"></script>
+<script src="config.js?v=49"></script>
 <script>
   const params = new URLSearchParams(location.search);
   const HOME_CODES = ["en", "bm"];
@@ -768,10 +768,19 @@
   const layers = [["mFar", .05], ["mMid", .12], ["mNear", .2]]
     .map(([id, r]) => ({ el: document.getElementById(id), r }));
   let scrollRaf = null;
+  const revealEls = Array.from(document.querySelectorAll(".reveal"));
+  function revealCheck() {
+    revealEls.forEach(el => {
+      if (el.classList.contains("on")) return;
+      const r = el.getBoundingClientRect();
+      if (r.top < innerHeight * 0.95 && r.bottom > 0) el.classList.add("on");
+    });
+  }
   function onScrollFrame() {
     scrollRaf = null;
     if (!reduceMotion) layers.forEach(l => { l.el.style.transform = "translateY(" + (scrollY * l.r) + "px)"; });
     applyTint();
+    revealCheck();
   }
   function scheduleScroll() {
     if (scrollRaf || reduceMotion) return;
@@ -901,8 +910,13 @@
   // 滚动显现 + 导航高亮
   const io = new IntersectionObserver(entries => entries.forEach(en => {
     if (en.isIntersecting) { en.target.classList.add("on"); io.unobserve(en.target); }
-  }), { threshold: 0.12 });
-  document.querySelectorAll(".reveal").forEach(el => io.observe(el));
+  }), { threshold: 0, rootMargin: "0px 0px -5% 0px" });
+  document.querySelectorAll(".reveal").forEach(el => {
+    io.observe(el);
+    // 加载时已在视口内的元素直接显示，避免窄标题卡在隐藏态
+    const r = el.getBoundingClientRect();
+    if (r.top < innerHeight && r.bottom > 0) el.classList.add("on");
+  });
 
   const navLinks = Array.from(document.querySelectorAll(".nav-links a"));
   const sectionFor = {};
