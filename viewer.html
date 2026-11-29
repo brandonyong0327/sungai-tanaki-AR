@@ -90,6 +90,7 @@
     const modelOverride = params.get("model");
     const charName = params.get("name");
     const isChar = !!modelOverride;
+    if (isChar) document.getElementById("hud").style.display = "none";
 
     const audio   = document.getElementById("narration");
     const modelEl = document.getElementById("model");
