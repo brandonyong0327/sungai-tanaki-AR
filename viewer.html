@@ -90,6 +90,8 @@
     const modelOverride = params.get("model");
     const charName = params.get("name");
     const isChar = !!modelOverride;
+    // 角色模式：整条顶栏（Home / 语言 / 重置 / 喇叭）不显示
+    if (isChar) document.getElementById("hud").style.display = "none";
 
     const audio   = document.getElementById("narration");
     const modelEl = document.getElementById("model");
@@ -233,7 +235,7 @@
 
     /* ---------------- 手势 ---------------- */
     const IDLE_MS = 5000;
-    let autoRot = true, lastInteract = performance.now();
+    let autoRot = !isChar, lastInteract = performance.now();
     const pointers = new Map();
     let pinchPrev = 0;
 
@@ -308,8 +310,8 @@
       lastTick = now;
       if (mixer) mixer.update(dt);
 
-      // 静置 5 秒：恢复自转，并缓缓回到原始镜头
-      if (!autoRot && now - lastInteract > IDLE_MS) { autoRot = true; goHome(); }
+      // 静置 5 秒：恢复自转，并缓缓回到原始镜头（角色模式不自转、不回位）
+      if (!isChar && !autoRot && now - lastInteract > IDLE_MS) { autoRot = true; goHome(); }
       if (autoRot) {
         if (returning) stepHome(dt);
         turntable.object3D.rotation.y += 0.35 * dt;
