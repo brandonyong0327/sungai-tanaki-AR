@@ -511,7 +511,7 @@
 </div>
 
 <audio id="sampleAudio" preload="none"></audio>
-<script src="config.js?v=51"></script>
+<script src="config.js?v=50"></script>
 <script>
   const params = new URLSearchParams(location.search);
   const HOME_CODES = ["en", "bm"];
@@ -679,7 +679,7 @@
   function openCharModal(c) {
     modalTitle.textContent = c.name;
     modalLoading.style.display = "flex";
-    modalFrame.src = "viewer.html?model=" + c.model + "&name=" + encodeURIComponent(c.name) + "&lang=" + lang + "&role=" + encodeURIComponent(c.role || "");
+    modalFrame.src = "viewer.html?model=" + c.model + "&name=" + encodeURIComponent(c.name) + "&lang=" + lang;
     modal.classList.add("open");
     document.body.style.overflow = "hidden";
   }

@@ -23,8 +23,7 @@
   #info{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:5;text-align:center;
         width:100%;padding:0 16px}
   #title{font-family:Georgia,serif;font-size:1.45rem;font-weight:800;margin-bottom:4px;color:var(--cream)}
-  #sub{font-size:.95rem;color:var(--muted);max-width:560px;margin:0 auto}
-  #hint{font-size:.8rem;color:var(--muted);margin-top:6px;display:none}
+  #sub{font-size:.95rem;color:var(--muted)}
   #nav{display:flex;gap:10px;justify-content:center;margin-top:12px}
   #nav button{background:rgba(14,35,24,.72);color:var(--cream);border:1px solid rgba(233,181,72,.3);padding:12px 22px;border-radius:999px;
               font-size:1rem;font-weight:600;font-family:inherit;cursor:pointer}
@@ -57,7 +56,6 @@
   <div id="info">
     <div id="title">Page</div>
     <div id="sub"></div>
-    <div id="hint"></div>
     <div id="nav">
       <button id="prev">‹</button>
       <button id="next">›</button>
@@ -78,7 +76,7 @@
 
   <audio id="narration" preload="auto" loop></audio>
 
-  <script src="config.js?v=44"></script>
+  <script src="config.js?v=43"></script>
   <script>
     const params = new URLSearchParams(location.search);
     const total = CONFIG.pages.length;
@@ -91,24 +89,18 @@
     // 角色模式：?model=xxx.glb&name=Tanaki 加载独立角色，不播页语音、不显示翻页
     const modelOverride = params.get("model");
     const charName = params.get("name");
-    const charRole = params.get("role");
     const isChar = !!modelOverride;
-    // 角色模式：整条顶栏（Home / 语言 / 重置 / 喇叭）不显示
-    if (isChar) document.getElementById("hud").style.display = "none";
 
     const audio   = document.getElementById("narration");
     const modelEl = document.getElementById("model");
     const titleEl = document.getElementById("title");
-    const subEl   = document.getElementById("sub");
-    const hintEl  = document.getElementById("hint");
     const noteEl  = document.getElementById("note");
     const prev    = document.getElementById("prev");
     const next    = document.getElementById("next");
     let muted = false;
 
     document.getElementById("homeBtn").textContent = "‹ " + T.home;
-    subEl.textContent = T.viewerHint;
-    hintEl.textContent = T.viewerHint;
+    document.getElementById("sub").textContent = T.viewerHint;
     prev.textContent = T.prev;
     next.textContent = T.next;
 
@@ -164,10 +156,10 @@
 
       // 角色模式：蒙皮绑定包围盒不准，用固定全身取景，避免模型被裁或偏小
       if (isChar) {
-        orbit.tx = 0; orbit.ty = 0.62; orbit.tz = 0;
-        baseDist = 2.5;
-        orbit.min = 0.9; orbit.max = 6;
-        if (!userZoom) { orbit.dist = 2.5; orbit.az = 0; orbit.el = 14; }
+        orbit.tx = 0; orbit.ty = 0.8; orbit.tz = 0;
+        baseDist = 2.1;
+        orbit.min = 0.8; orbit.max = 5;
+        if (!userZoom) { orbit.dist = 2.1; orbit.az = 0; orbit.el = 16; }
         camReady = true;
         applyCam();
         return;
@@ -241,7 +233,7 @@
 
     /* ---------------- 手势 ---------------- */
     const IDLE_MS = 5000;
-    let autoRot = !isChar, lastInteract = performance.now();
+    let autoRot = true, lastInteract = performance.now();
     const pointers = new Map();
     let pinchPrev = 0;
 
@@ -316,8 +308,8 @@
       lastTick = now;
       if (mixer) mixer.update(dt);
 
-      // 静置 5 秒：恢复自转，并缓缓回到原始镜头（角色模式不自转、不回位）
-      if (!isChar && !autoRot && now - lastInteract > IDLE_MS) { autoRot = true; goHome(); }
+      // 静置 5 秒：恢复自转，并缓缓回到原始镜头
+      if (!autoRot && now - lastInteract > IDLE_MS) { autoRot = true; goHome(); }
       if (autoRot) {
         if (returning) stepHome(dt);
         turntable.object3D.rotation.y += 0.35 * dt;
@@ -361,13 +353,6 @@
     function render() {
       const p = CONFIG.pages[page - 1];
       titleEl.textContent = isChar ? (charName || "") : (T.pageWord + " " + page + " / " + total);
-      if (isChar) {
-        subEl.textContent = charRole || "";
-        hintEl.style.display = "block";
-      } else {
-        subEl.textContent = T.viewerHint;
-        hintEl.style.display = "none";
-      }
       noteEl.style.display = "block";
       noteEl.innerHTML = T.loading;
       modelEl.setAttribute("visible", "true");
