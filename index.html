@@ -830,12 +830,19 @@
         const sw = 220, sh = sw * certSigImg.height / certSigImg.width;
         x.drawImage(certSigImg, 545 - sw / 2, 1052 - sh, sw, sh);
       }
+      x.strokeStyle = brown; x.lineWidth = 3;
       x.font = "bold 26px Georgia";
-      x.fillText("Brandon Yong Hua Qing", 545, 1118);
+      const leftName = "Brandon Yong Hua Qing";
+      const lw = x.measureText(leftName).width;
+      x.beginPath(); x.moveTo(545 - (lw + 50) / 2, 1096); x.lineTo(545 + (lw + 50) / 2, 1096); x.stroke();
+      x.fillText(leftName, 545, 1118);
       x.font = "bold 24px Georgia";
       x.fillText("HEAD OF STUDIO 9", 545, 1158);
       x.font = "bold 30px Georgia";
-      x.fillText("Hayley Magdalene Tiandun", 1455, 1118);
+      const rightName = "Hayley Magdalene Tiandun";
+      const rw = x.measureText(rightName).width;
+      x.beginPath(); x.moveTo(1455 - (rw + 50) / 2, 1096); x.lineTo(1455 + (rw + 50) / 2, 1096); x.stroke();
+      x.fillText(rightName, 1455, 1118);
       x.font = "bold 24px Georgia";
       x.fillText("VICE HEAD OF STUDIO 9", 1455, 1158);
       c.toBlob(b => {
