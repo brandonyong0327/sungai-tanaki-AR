@@ -354,7 +354,8 @@
     .book-front{animation:none}
     .nav-bar{backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
     .wave-c{display:none}
-    .spark,.firefly{box-shadow:none}
+    /* 手机端关闭全部漂浮装饰：金尘/萤火/落叶/水滴/光斑，仅保留静态背景与山雾 */
+    #sparkles,#leaves,#drops,#bokeh{display:none}
   }
 
   @media (prefers-reduced-motion: reduce){
@@ -510,7 +511,7 @@
 </div>
 
 <audio id="sampleAudio" preload="none"></audio>
-<script src="config.js?v=47"></script>
+<script src="config.js?v=48"></script>
 <script>
   const params = new URLSearchParams(location.search);
   const HOME_CODES = ["en", "bm"];
@@ -686,7 +687,7 @@
 
   // 漂浮金尘
   const sp = document.getElementById("sparkles");
-  const dustCount = reduceMotion ? 0 : (coarse ? 6 : 22);
+  const dustCount = reduceMotion ? 0 : (coarse ? 0 : 22);
   for (let i = 0; i < dustCount; i++) {
     const s = document.createElement("i");
     s.className = "spark";
@@ -697,7 +698,7 @@
     sp.appendChild(s);
   }
   // 萤火（明暗闪烁）
-  const fireCount = reduceMotion ? 0 : (coarse ? 2 : 6);
+  const fireCount = reduceMotion ? 0 : (coarse ? 0 : 6);
   for (let i = 0; i < fireCount; i++) {
     const f = document.createElement("i");
     f.className = "firefly";
@@ -709,7 +710,7 @@
   }
   // 漂浮树叶
   const leavesEl = document.getElementById("leaves");
-  const leafCount = reduceMotion ? 0 : (coarse ? 3 : 8);
+  const leafCount = reduceMotion ? 0 : (coarse ? 0 : 8);
   for (let i = 0; i < leafCount; i++) {
     const l = document.createElement("i");
     l.className = "leaf";
@@ -721,7 +722,7 @@
   }
   // 水滴（进入故事区块时缓缓下落）
   const dropsEl = document.getElementById("drops");
-  const dropCount = reduceMotion ? 0 : (coarse ? 3 : 7);
+  const dropCount = reduceMotion ? 0 : (coarse ? 0 : 7);
   for (let i = 0; i < dropCount; i++) {
     const d = document.createElement("i");
     d.className = "raindrop";
@@ -732,7 +733,7 @@
   }
   // 背景柔光斑
   const bokehEl = document.getElementById("bokeh");
-  const bokehCount = reduceMotion ? 0 : (coarse ? 2 : 4);
+  const bokehCount = reduceMotion ? 0 : (coarse ? 0 : 4);
   if (!reduceMotion) {
     for (let i = 0; i < bokehCount; i++) {
       const b = document.createElement("i");
