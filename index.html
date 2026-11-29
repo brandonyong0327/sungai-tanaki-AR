@@ -120,6 +120,7 @@
         border:1px solid rgba(233,181,72,.22);border-radius:16px;padding:16px 18px;
         box-shadow:inset 0 1px 0 rgba(246,207,118,.08),0 10px 24px rgba(0,0,0,.25)}
   .stat-card .ico{font-size:1.2rem;margin-bottom:6px}
+  .stat-card .ico img{width:36px;height:34px;object-fit:contain;display:block;margin:0 auto 2px}
   .stat-card b{display:block;color:var(--cream);font-size:1.7rem;font-family:Georgia,serif}
   .stat-card span{color:var(--muted);font-size:.9rem}
 
@@ -450,7 +451,7 @@
       </div>
       <div class="stats">
         <div class="stat-card"><div class="ico">📖</div><b id="statPages">0</b> <span data-i18n="statPages">Story Pages</span></div>
-        <div class="stat-card"><div class="ico">🧊</div><b id="statLive">0</b> <span data-i18n="statLive">AR Pages Live</span></div>
+        <div class="stat-card"><div class="ico"><img src="assets/icons/ar-stat.png?v=1" alt="AR"></div><b id="statLive">0</b> <span data-i18n="statLive">AR Pages Live</span></div>
         <div class="stat-card"><div class="ico">🗣️</div><b id="statLangs">0</b> <span data-i18n="statLangs">Narration Languages</span></div>
       </div>
     </div>
@@ -543,7 +544,7 @@
 </div>
 
 <audio id="sampleAudio" preload="none"></audio>
-<script src="config.js?v=54"></script>
+<script src="config.js?v=55"></script>
 <script>
   const params = new URLSearchParams(location.search);
   const HOME_CODES = ["en", "bm"];
