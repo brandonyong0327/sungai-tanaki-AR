@@ -786,16 +786,21 @@
     next.onclick = () => { qi++; renderQuiz(); };
   }
   let certTemplateImg = null;
-  function quizCertCanvas(name) {
-    const c = document.createElement("canvas"); c.width = 2000; c.height = 1414;
-    const x = c.getContext("2d");
+  function ensureCertTemplate() {
     if (!certTemplateImg) {
       certTemplateImg = new Image();
+      certTemplateImg.onerror = () => { certTemplateImg._err = true; };
       certTemplateImg.src = "assets/certs/cert-template.jpg";
     }
+    return certTemplateImg;
+  }
+  function quizCertCanvas(name) {
+    const img = ensureCertTemplate();
+    const c = document.createElement("canvas"); c.width = 2000; c.height = 1414;
+    const x = c.getContext("2d");
     const brown = "#371c08";
-    const draw = () => {
-      x.drawImage(certTemplateImg, 0, 0, 2000, 1414);
+    const render = () => {
+      if (img.naturalWidth) x.drawImage(img, 0, 0, 2000, 1414);
       x.textAlign = "center"; x.textBaseline = "middle";
       x.fillStyle = brown;
       x.font = "bold 62px Georgia";
@@ -826,16 +831,20 @@
       x.font = "bold 24px Georgia";
       x.fillText("VICE HEAD OF STUDIO 9", 1455, 1158);
       c.toBlob(b => {
-        const a = document.createElement("a");
+        if (!b) return;
         const u = URL.createObjectURL(b);
         const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "reader";
+        const a = document.createElement("a");
         a.href = u; a.download = "sungai-tanaki-certificate-" + slug + ".png";
-        document.body.appendChild(a); a.click(); a.remove();
-        setTimeout(() => URL.revokeObjectURL(u), 1000);
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => { URL.revokeObjectURL(u); a.remove(); }, 30000);
+        if (/iPad|iPhone|iPod/.test(navigator.userAgent)) window.open(u, "_blank");
       }, "image/png");
     };
-    if (certTemplateImg.complete && certTemplateImg.naturalWidth) draw();
-    else certTemplateImg.onload = draw;
+    if (img.complete && img.naturalWidth) render();
+    else if (img._err) render();
+    else { img.onload = render; img.onerror = render; }
   }
   function renderQuizEnd() {
     const today = new Date().toLocaleDateString();
@@ -853,6 +862,7 @@
         <button class="quiz-download" id="quizDownload" disabled>${T.quizDownload}</button>
         <button class="quiz-restart" id="quizRestart">${T.quizRestart}</button>
       </div>`;
+    ensureCertTemplate();
     const nameInput = document.getElementById("certInput");
     const certName = document.getElementById("certName");
     const dlBtn = document.getElementById("quizDownload");
