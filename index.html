@@ -302,11 +302,11 @@
         border-radius:12px;padding:12px 14px;text-align:left;font-family:inherit;font-size:.95rem;cursor:pointer;transition:all .2s}
   .quiz-opt:hover:not(:disabled){border-color:rgba(233,181,72,.55);background:rgba(233,181,72,.08)}
   .quiz-opt:disabled{cursor:default;opacity:.75}
-  .quiz-opt.sel-ok{background:rgba(74,144,120,.28);border-color:var(--gold)}
-  .quiz-opt.sel-no{background:rgba(178,64,64,.22);border-color:#b85a5a}
-  .quiz-feedback{min-height:22px;margin-top:12px;font-weight:700;font-size:.92rem}
-  .quiz-feedback.ok{color:var(--gold2)}
-  .quiz-feedback.no{color:#e08a8a}
+  .quiz-opt.sel-ok{background:rgba(57,224,168,.32);border-color:#3fe6b0;box-shadow:inset 0 0 0 1px #3fe6b0,0 0 18px rgba(63,230,176,.4)}
+  .quiz-opt.sel-no{background:rgba(255,74,74,.32);border-color:#ff5b5b;box-shadow:inset 0 0 0 1px #ff5b5b,0 0 18px rgba(255,91,91,.38)}
+  .quiz-feedback{min-height:22px;margin-top:12px;font-weight:800;font-size:.95rem;letter-spacing:.02em}
+  .quiz-feedback.ok{color:#4df0bd;text-shadow:0 0 12px rgba(63,230,176,.6)}
+  .quiz-feedback.no{color:#ff6b6b;text-shadow:0 0 12px rgba(255,91,91,.55)}
   .quiz-next{margin-top:12px;width:100%;border:0;border-radius:12px;padding:12px;font-family:inherit;font-size:.95rem;font-weight:800;
         background:linear-gradient(135deg,var(--orange),var(--orange2));color:#fff;cursor:pointer}
   .quiz-next:disabled{opacity:.35;cursor:default}
@@ -315,12 +315,22 @@
   .quiz-end p{color:var(--muted);margin-bottom:16px}
   .quiz-restart{border:1px solid rgba(233,181,72,.4);background:transparent;color:var(--gold2);border-radius:12px;
         padding:11px 22px;font-family:inherit;font-weight:700;cursor:pointer}
-  .qp{position:absolute;left:50%;top:42%;width:7px;height:7px;border-radius:50%;pointer-events:none;animation:qpFly .7s ease-out forwards}
-  .qp-ok{background:var(--gold);box-shadow:0 0 6px rgba(233,181,72,.8)}
-  .qp-no{background:#c66;box-shadow:0 0 6px rgba(178,64,64,.7)}
-  @keyframes qpFly{to{transform:translate(var(--dx),var(--dy)) scale(.2);opacity:0}}
-  @keyframes qpShake{0%,100%{transform:translateX(0)}25%{transform:translateX(-5px)}75%{transform:translateX(5px)}}
-  .quiz-card.shake{animation:qpShake .3s ease 2}
+  .qp{position:absolute;left:50%;top:42%;pointer-events:none;animation:qpFly .95s cubic-bezier(.16,.75,.3,1) forwards}
+  .qp-dot{border-radius:50%}
+  .qp-square{border-radius:2px}
+  .qp-ring{background:transparent!important;border:2px solid transparent}
+  .qp-ok{background:#3fe6b0;box-shadow:0 0 10px rgba(63,230,176,.95)}
+  .qp-ok.alt{background:#f6cf76;box-shadow:0 0 10px rgba(246,207,118,.95)}
+  .qp-ok.qp-ring{border-color:#3fe6b0;box-shadow:0 0 12px rgba(63,230,176,.7)}
+  .qp-no{background:#ff5b5b;box-shadow:0 0 10px rgba(255,91,91,.95)}
+  .qp-no.qp-ring{border-color:#ff5b5b;box-shadow:0 0 12px rgba(255,91,91,.7)}
+  .qp-wave{position:absolute;left:50%;top:42%;width:12px;height:12px;border-radius:50%;border:2px solid;pointer-events:none;animation:qpWave .7s ease-out forwards}
+  .qp-wave.qp-ok{border-color:rgba(63,230,176,.8)}
+  .qp-wave.qp-no{border-color:rgba(255,91,91,.8)}
+  @keyframes qpFly{0%{transform:translate(-50%,-50%) scale(.6);opacity:1}100%{transform:translate(calc(-50% + var(--dx)),calc(-50% + var(--dy))) scale(.15);opacity:0}}
+  @keyframes qpWave{to{transform:translate(-50%,-50%) scale(6);opacity:0}}
+  @keyframes qpShake{0%,100%{transform:translateX(0)}20%{transform:translateX(-8px)}40%{transform:translateX(8px)}60%{transform:translateX(-6px)}80%{transform:translateX(6px)}}
+  .quiz-card.shake{animation:qpShake .35s ease 2;border-color:#ff5b5b}
 
   footer{margin-top:52px;color:var(--muted);font-size:.9rem;text-align:center;line-height:1.7}
   footer .culture{margin-top:8px;color:var(--muted);font-style:italic}
@@ -533,7 +543,7 @@
 </div>
 
 <audio id="sampleAudio" preload="none"></audio>
-<script src="config.js?v=51"></script>
+<script src="config.js?v=52"></script>
 <script>
   const params = new URLSearchParams(location.search);
   const HOME_CODES = ["en", "bm"];
@@ -671,7 +681,17 @@
   const quizBox = document.getElementById("quizBox");
   const QUESTIONS = T.quiz || [];
   let qi = 0, score = 0, answered = false;
+  let deck = [];
+  let disp = [];
   let actx = null;
+  function shuffle(a) {
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [a[i], a[j]] = [a[j], a[i]];
+    }
+    return a;
+  }
+  function freshDeck() { deck = shuffle(QUESTIONS.map((_, i) => i)); }
   function quizTone(freq, dur, type, delay, vol) {
     try {
       actx = actx || new (window.AudioContext || window.webkitAudioContext)();
@@ -689,20 +709,31 @@
     else { quizTone(150, .22, "square", 0, .07); }
   }
   function quizBurst(card, ok) {
-    for (let k = 0; k < 14; k++) {
+    const wave = document.createElement("span");
+    wave.className = "qp-wave " + (ok ? "qp-ok" : "qp-no");
+    card.appendChild(wave);
+    setTimeout(() => wave.remove(), 700);
+    const n = ok ? 34 : 18;
+    for (let k = 0; k < n; k++) {
       const s = document.createElement("span");
-      s.className = "qp " + (ok ? "qp-ok" : "qp-no");
-      const ang = Math.random() * Math.PI * 2, d = 42 + Math.random() * 58;
+      const r = Math.random();
+      const shape = r < .55 ? "qp-dot" : r < .85 ? "qp-square" : "qp-ring";
+      const alt = ok && Math.random() < .3;
+      s.className = "qp " + shape + " " + (ok ? "qp-ok" : "qp-no") + (alt ? " alt" : "");
+      const size = (ok ? 6 : 5) + Math.random() * 7;
+      s.style.width = size + "px"; s.style.height = size + "px";
+      const ang = Math.random() * Math.PI * 2, d = 46 + Math.random() * 88;
       s.style.setProperty("--dx", Math.cos(ang) * d + "px");
       s.style.setProperty("--dy", Math.sin(ang) * d + "px");
       card.appendChild(s);
-      setTimeout(() => s.remove(), 750);
+      setTimeout(() => s.remove(), 950);
     }
   }
   function renderQuiz() {
     answered = false;
-    if (qi >= QUESTIONS.length) { renderQuizEnd(); return; }
-    const item = QUESTIONS[qi];
+    if (qi >= deck.length) { renderQuizEnd(); return; }
+    const item = QUESTIONS[deck[qi]];
+    disp = shuffle([0, 1, 2]).map(o => ({ text: item.opts[o], ok: o === item.a }));
     quizBox.innerHTML = `
       <div class="quiz-card" id="quizCard">
         <div class="quiz-top">
@@ -711,7 +742,7 @@
         </div>
         <h3 class="quiz-q">${item.q}</h3>
         <div class="quiz-opts">
-          ${item.opts.map((o, i) => `<button class="quiz-opt" data-i="${i}">${o}</button>`).join("")}
+          ${disp.map((d, i) => `<button class="quiz-opt" data-i="${i}">${d.text}</button>`).join("")}
         </div>
         <div class="quiz-feedback" id="quizFb"></div>
         <button class="quiz-next" id="quizNext" disabled>${T.quizNext}</button>
@@ -725,7 +756,7 @@
         if (answered) return;
         answered = true;
         const chosen = Number(btn.dataset.i);
-        const ok = chosen === item.a;
+        const ok = disp[chosen].ok;
         opts.forEach(b => b.disabled = true);
         btn.classList.add(ok ? "sel-ok" : "sel-no");
         fb.classList.add(ok ? "ok" : "no");
@@ -746,9 +777,9 @@
         <h3>${T.quizScore.replace("{n}", score)}</h3>
         <button class="quiz-restart" id="quizRestart">${T.quizRestart}</button>
       </div>`;
-    document.getElementById("quizRestart").onclick = () => { qi = 0; score = 0; renderQuiz(); };
+    document.getElementById("quizRestart").onclick = () => { qi = 0; score = 0; freshDeck(); renderQuiz(); };
   }
-  if (QUESTIONS.length) renderQuiz();
+  if (QUESTIONS.length) { freshDeck(); renderQuiz(); }
 
   // ---------- 画廊轮播 ----------
   const strip = document.getElementById("galleryStrip");
