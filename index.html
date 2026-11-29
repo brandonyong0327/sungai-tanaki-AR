@@ -785,35 +785,57 @@
     });
     next.onclick = () => { qi++; renderQuiz(); };
   }
+  let certTemplateImg = null;
   function quizCertCanvas(name) {
-    const c = document.createElement("canvas"); c.width = 1080; c.height = 720;
+    const c = document.createElement("canvas"); c.width = 2000; c.height = 1414;
     const x = c.getContext("2d");
-    const g = x.createLinearGradient(0, 0, 0, 720);
-    g.addColorStop(0, "#1c3a28"); g.addColorStop(1, "#102418");
-    x.fillStyle = g; x.fillRect(0, 0, 1080, 720);
-    x.strokeStyle = "#e9b548"; x.lineWidth = 8; x.strokeRect(34, 34, 1012, 652);
-    x.strokeStyle = "rgba(246,207,118,.5)"; x.lineWidth = 2; x.strokeRect(52, 52, 976, 616);
-    x.textAlign = "center"; x.textBaseline = "middle";
-    x.save(); x.translate(540, 168);
-    x.fillStyle = "#e9b548"; x.beginPath(); x.arc(0, 0, 64, 0, Math.PI * 2); x.fill();
-    x.fillStyle = "#f6cf76"; x.beginPath(); x.arc(0, 0, 50, 0, Math.PI * 2); x.fill();
-    x.fillStyle = "#1c3a28"; x.font = "bold 56px Georgia"; x.fillText("★", 0, 2);
-    x.restore();
-    x.fillStyle = "#f6cf76"; x.font = "bold 42px Georgia"; x.fillText(T.quizCert, 540, 292);
-    x.fillStyle = "#a9c0a4"; x.font = "25px Georgia"; x.fillText(T.quizCertLine, 540, 352);
-    x.fillStyle = "#f4ecdc"; x.font = "bold 52px Georgia"; x.fillText(name, 540, 424);
-    x.fillStyle = "#e9b548"; x.font = "30px Georgia"; x.fillText("★ " + score + " / 10", 540, 496);
-    x.fillStyle = "#a9c0a4"; x.font = "22px Georgia"; x.fillText(new Date().toLocaleDateString(), 540, 572);
-    x.font = "italic 20px Georgia";
-    x.fillText("A Kadazandusun folk tale from Tambunan, Crocker Range, Sabah", 540, 636);
-    c.toBlob(b => {
-      const a = document.createElement("a");
-      const u = URL.createObjectURL(b);
-      const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "reader";
-      a.href = u; a.download = "sungai-tanaki-certificate-" + slug + ".png";
-      document.body.appendChild(a); a.click(); a.remove();
-      setTimeout(() => URL.revokeObjectURL(u), 1000);
-    }, "image/png");
+    if (!certTemplateImg) {
+      certTemplateImg = new Image();
+      certTemplateImg.src = "assets/certs/cert-template.jpg";
+    }
+    const brown = "#371c08";
+    const draw = () => {
+      x.drawImage(certTemplateImg, 0, 0, 2000, 1414);
+      x.textAlign = "center"; x.textBaseline = "middle";
+      x.fillStyle = brown;
+      x.font = "bold 62px Georgia";
+      x.fillText("OF COMPLETION", 1000, 428);
+      x.font = "40px Georgia";
+      x.fillText("THIS CERTIFICATE IS PRESENTED TO", 1000, 543);
+      let fs = 96;
+      x.font = "italic bold " + fs + "px Georgia";
+      while (x.measureText(name).width > 1300 && fs > 44) {
+        fs -= 4; x.font = "italic bold " + fs + "px Georgia";
+      }
+      x.fillText(name, 1000, 648);
+      x.fillStyle = brown;
+      x.font = "34px Georgia";
+      x.fillText("for successfully completing the Sungai Tanaki AR story quiz", 1000, 812);
+      x.fillStyle = "#6b4a22";
+      x.font = "bold 34px Georgia";
+      x.fillText("★ " + score + " / 10", 1000, 862);
+      x.fillStyle = brown;
+      x.font = "28px Georgia";
+      x.fillText(new Date().toLocaleDateString("en-GB", { year: "numeric", month: "long", day: "numeric" }), 1000, 902);
+      x.font = "bold 30px Georgia";
+      x.fillText("Brandon Yong Hua Qing", 545, 1118);
+      x.font = "bold 24px Georgia";
+      x.fillText("HEAD OF STUDIO 9", 545, 1158);
+      x.font = "bold 30px Georgia";
+      x.fillText("Hayley Magdalene Tiandun", 1455, 1118);
+      x.font = "bold 24px Georgia";
+      x.fillText("VICE HEAD OF STUDIO 9", 1455, 1158);
+      c.toBlob(b => {
+        const a = document.createElement("a");
+        const u = URL.createObjectURL(b);
+        const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "reader";
+        a.href = u; a.download = "sungai-tanaki-certificate-" + slug + ".png";
+        document.body.appendChild(a); a.click(); a.remove();
+        setTimeout(() => URL.revokeObjectURL(u), 1000);
+      }, "image/png");
+    };
+    if (certTemplateImg.complete && certTemplateImg.naturalWidth) draw();
+    else certTemplateImg.onload = draw;
   }
   function renderQuizEnd() {
     const today = new Date().toLocaleDateString();
