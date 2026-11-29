@@ -186,10 +186,12 @@
   .about-head{margin:0 0 18px;line-height:1.15}
   .chars{display:flex;gap:12px;flex-wrap:wrap}
   .char{flex:1 1 150px;background:var(--card) var(--paper),linear-gradient(160deg,rgba(232,220,192,.06),transparent);
-        border:1px solid rgba(233,181,72,.22);border-radius:16px;padding:16px;
+        border:1px solid rgba(233,181,72,.22);border-radius:16px;padding:16px;text-decoration:none;color:inherit;cursor:pointer;
         box-shadow:inset 0 1px 0 rgba(246,207,118,.08),0 10px 24px rgba(0,0,0,.25);
         transition:transform .25s,border-color .25s,box-shadow .25s}
   .char:hover{transform:translateY(-5px);border-color:var(--gold);box-shadow:0 14px 28px rgba(0,0,0,.35),0 0 18px rgba(233,181,72,.12)}
+  .char .photo{display:block;width:100%;aspect-ratio:3/4;border-radius:12px;overflow:hidden;margin-bottom:12px;border:1px solid rgba(233,181,72,.18);background:rgba(0,0,0,.25)}
+  .char .photo img{width:100%;height:100%;object-fit:cover;display:block}
   .char b{font-family:Georgia,serif;font-size:1.15rem;display:block;margin-bottom:5px;color:var(--cream)}
   .char p{color:var(--muted);font-size:.92rem;line-height:1.5}
   .about-text p{margin-bottom:15px;color:var(--cream)}
@@ -508,7 +510,7 @@
 </div>
 
 <audio id="sampleAudio" preload="none"></audio>
-<script src="config.js?v=46"></script>
+<script src="config.js?v=47"></script>
 <script>
   const params = new URLSearchParams(location.search);
   const HOME_CODES = ["en", "bm"];
@@ -613,10 +615,11 @@
   // 角色卡（About the Story）
   const charRow = document.getElementById("charRow");
   (T.aboutChars || []).forEach(c => {
-    const d = document.createElement("div");
-    d.className = "char";
-    d.innerHTML = `<b>${c.name}</b><p>${c.role}</p>`;
-    charRow.appendChild(d);
+    const a = document.createElement("a");
+    a.className = "char";
+    a.href = `viewer.html?page=${c.page}&lang=${lang}`;
+    a.innerHTML = `<span class="photo"><img src="${c.img}" alt="${c.name}" loading="lazy"></span><b>${c.name}</b><p>${c.role}</p>`;
+    charRow.appendChild(a);
   });
 
   // 时间线
