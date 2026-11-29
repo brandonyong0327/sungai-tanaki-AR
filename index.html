@@ -316,6 +316,19 @@
   .quiz-end p{color:var(--muted);margin-bottom:16px}
   .quiz-restart{border:1px solid rgba(233,181,72,.4);background:transparent;color:var(--gold2);border-radius:12px;
         padding:11px 22px;font-family:inherit;font-weight:700;cursor:pointer}
+  .cert{margin-top:16px;border:1px solid rgba(233,181,72,.35);border-radius:16px;padding:20px 18px;text-align:center;
+        background:linear-gradient(160deg,rgba(233,181,72,.1),rgba(28,58,40,.45))}
+  .cert-medal{font-size:2.4rem;line-height:1}
+  .cert-title{color:var(--gold2);font-weight:800;letter-spacing:.04em;margin:10px 0 4px}
+  .cert-line{color:var(--muted);font-size:.88rem}
+  .cert-name{font-family:Georgia,serif;font-size:1.5rem;color:var(--cream);margin:8px 0;min-height:1.7em;display:flex;align-items:center;justify-content:center}
+  .cert-row{display:flex;justify-content:center;gap:18px;margin-top:6px;color:var(--muted);font-size:.85rem}
+  .cert-input{width:100%;margin-top:14px;background:rgba(255,255,255,.06);border:1px solid rgba(233,181,72,.3);border-radius:10px;
+        padding:11px 13px;color:var(--cream);font-family:inherit;font-size:.95rem}
+  .cert-input::placeholder{color:var(--muted)}
+  .quiz-download{margin-top:12px;width:100%;border:0;border-radius:12px;padding:12px;font-family:inherit;font-size:.95rem;font-weight:800;
+        background:linear-gradient(135deg,var(--gold),var(--gold2));color:#1c3a28;cursor:pointer}
+  .quiz-download:disabled{opacity:.35;cursor:default}
   .qp{position:absolute;left:50%;top:42%;pointer-events:none;animation:qpFly .95s cubic-bezier(.16,.75,.3,1) forwards}
   .qp-dot{border-radius:50%}
   .qp-square{border-radius:2px}
@@ -544,7 +557,7 @@
 </div>
 
 <audio id="sampleAudio" preload="none"></audio>
-<script src="config.js?v=57"></script>
+<script src="config.js?v=58"></script>
 <script>
   const params = new URLSearchParams(location.search);
   const HOME_CODES = ["en", "bm"];
@@ -772,12 +785,61 @@
     });
     next.onclick = () => { qi++; renderQuiz(); };
   }
+  function quizCertCanvas(name) {
+    const c = document.createElement("canvas"); c.width = 1080; c.height = 720;
+    const x = c.getContext("2d");
+    const g = x.createLinearGradient(0, 0, 0, 720);
+    g.addColorStop(0, "#1c3a28"); g.addColorStop(1, "#102418");
+    x.fillStyle = g; x.fillRect(0, 0, 1080, 720);
+    x.strokeStyle = "#e9b548"; x.lineWidth = 8; x.strokeRect(34, 34, 1012, 652);
+    x.strokeStyle = "rgba(246,207,118,.5)"; x.lineWidth = 2; x.strokeRect(52, 52, 976, 616);
+    x.textAlign = "center"; x.textBaseline = "middle";
+    x.save(); x.translate(540, 168);
+    x.fillStyle = "#e9b548"; x.beginPath(); x.arc(0, 0, 64, 0, Math.PI * 2); x.fill();
+    x.fillStyle = "#f6cf76"; x.beginPath(); x.arc(0, 0, 50, 0, Math.PI * 2); x.fill();
+    x.fillStyle = "#1c3a28"; x.font = "bold 56px Georgia"; x.fillText("★", 0, 2);
+    x.restore();
+    x.fillStyle = "#f6cf76"; x.font = "bold 42px Georgia"; x.fillText(T.quizCert, 540, 292);
+    x.fillStyle = "#a9c0a4"; x.font = "25px Georgia"; x.fillText(T.quizCertLine, 540, 352);
+    x.fillStyle = "#f4ecdc"; x.font = "bold 52px Georgia"; x.fillText(name, 540, 424);
+    x.fillStyle = "#e9b548"; x.font = "30px Georgia"; x.fillText("★ " + score + " / 10", 540, 496);
+    x.fillStyle = "#a9c0a4"; x.font = "22px Georgia"; x.fillText(new Date().toLocaleDateString(), 540, 572);
+    x.font = "italic 20px Georgia";
+    x.fillText("A Kadazandusun folk tale from Tambunan, Crocker Range, Sabah", 540, 636);
+    c.toBlob(b => {
+      const a = document.createElement("a");
+      const u = URL.createObjectURL(b);
+      const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "reader";
+      a.href = u; a.download = "sungai-tanaki-certificate-" + slug + ".png";
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => URL.revokeObjectURL(u), 1000);
+    }, "image/png");
+  }
   function renderQuizEnd() {
+    const today = new Date().toLocaleDateString();
     quizBox.innerHTML = `
       <div class="quiz-card quiz-end">
         <h3>${T.quizScore.replace("{n}", score)}</h3>
+        <div class="cert">
+          <div class="cert-medal">🏅</div>
+          <div class="cert-title">${T.quizCert}</div>
+          <div class="cert-line">${T.quizCertLine}</div>
+          <div class="cert-name" id="certName">${T.quizNamePh}</div>
+          <div class="cert-row"><span>★ ${score} / 10</span><span>${today}</span></div>
+        </div>
+        <input class="cert-input" id="certInput" maxlength="24" placeholder="${T.quizNamePh}">
+        <button class="quiz-download" id="quizDownload" disabled>${T.quizDownload}</button>
         <button class="quiz-restart" id="quizRestart">${T.quizRestart}</button>
       </div>`;
+    const nameInput = document.getElementById("certInput");
+    const certName = document.getElementById("certName");
+    const dlBtn = document.getElementById("quizDownload");
+    nameInput.oninput = () => {
+      const v = nameInput.value.trim();
+      certName.textContent = v || T.quizNamePh;
+      dlBtn.disabled = !v;
+    };
+    dlBtn.onclick = () => { if (!dlBtn.disabled) quizCertCanvas(nameInput.value.trim()); };
     document.getElementById("quizRestart").onclick = () => { qi = 0; score = 0; freshDeck(); renderQuiz(); };
   }
   if (QUESTIONS.length) { freshDeck(); renderQuiz(); }
