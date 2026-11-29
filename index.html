@@ -50,7 +50,7 @@
         100%{transform:translateY(110vh) translateX(46px) rotate(340deg)}}
   #drops{opacity:0;transition:opacity 1.1s ease}
   #drops.show{opacity:1}
-  .drop{position:absolute;top:-20px;width:8px;height:12px;border-radius:50% 50% 60% 60%;
+  .raindrop{position:absolute;top:-20px;width:8px;height:12px;border-radius:50% 50% 60% 60%;
         background:linear-gradient(180deg,rgba(150,210,196,.9),rgba(74,144,120,.5));animation:dropFall linear infinite}
   @keyframes dropFall{0%{transform:translateY(-10vh)}100%{transform:translateY(105vh)}}
 
@@ -499,7 +499,7 @@
 </div>
 
 <audio id="sampleAudio" preload="none"></audio>
-<script src="config.js?v=43"></script>
+<script src="config.js?v=44"></script>
 <script>
   const params = new URLSearchParams(location.search);
   const HOME_CODES = ["en", "bm"];
@@ -712,7 +712,7 @@
   const dropCount = reduceMotion ? 0 : (coarse ? 4 : 7);
   for (let i = 0; i < dropCount; i++) {
     const d = document.createElement("i");
-    d.className = "drop";
+    d.className = "raindrop";
     d.style.left = (6 + Math.random() * 88) + "%";
     d.style.animationDuration = (10 + Math.random() * 6) + "s";
     d.style.animationDelay = (-Math.random() * 10) + "s";
