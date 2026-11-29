@@ -289,18 +289,38 @@
         color:var(--gold2);font-size:1.2rem;cursor:pointer;display:grid;place-items:center}
   .g-arrow:hover{border-color:var(--gold)}
 
-  /* ---------- FAQ ---------- */
-  .faq{display:flex;flex-direction:column;gap:10px;margin-top:14px;max-width:760px}
-  .faq details{background:var(--card) var(--paper),linear-gradient(160deg,rgba(232,220,192,.05),transparent);
-        border:1px solid rgba(233,181,72,.22);border-radius:14px;padding:0 16px;
-        box-shadow:inset 0 1px 0 rgba(246,207,118,.06);transition:border-color .25s}
-  .faq details[open]{border-color:rgba(233,181,72,.4)}
-  .faq summary{cursor:pointer;font-weight:700;padding:15px 4px;list-style:none;display:flex;
-        justify-content:space-between;align-items:center;gap:10px}
-  .faq summary::-webkit-details-marker{display:none}
-  .faq summary::after{content:"+";color:var(--gold);font-size:1.3rem;font-weight:800;flex:none}
-  .faq details[open] summary::after{content:"–"}
-  .faq details p{color:var(--muted);padding:0 4px 15px;font-size:.96rem}
+  /* ---------- Q&A quiz ---------- */
+  .quiz{max-width:560px;margin-top:14px}
+  .quiz-card{position:relative;overflow:hidden;background:var(--card) var(--paper),linear-gradient(160deg,rgba(232,220,192,.05),transparent);
+        border:1px solid rgba(233,181,72,.22);border-radius:18px;padding:18px;
+        box-shadow:inset 0 1px 0 rgba(246,207,118,.06)}
+  .quiz-top{display:flex;justify-content:space-between;align-items:center;font-size:.82rem;color:var(--muted)}
+  .quiz-top .quiz-score{color:var(--gold2)}
+  .quiz-q{margin:10px 0 14px;font-size:1.02rem;font-weight:700;line-height:1.45}
+  .quiz-opts{display:flex;flex-direction:column;gap:10px}
+  .quiz-opt{background:rgba(255,255,255,.06);border:1px solid rgba(233,181,72,.22);color:var(--cream);
+        border-radius:12px;padding:12px 14px;text-align:left;font-family:inherit;font-size:.95rem;cursor:pointer;transition:all .2s}
+  .quiz-opt:hover:not(:disabled){border-color:rgba(233,181,72,.55);background:rgba(233,181,72,.08)}
+  .quiz-opt:disabled{cursor:default;opacity:.75}
+  .quiz-opt.sel-ok{background:rgba(74,144,120,.28);border-color:var(--gold)}
+  .quiz-opt.sel-no{background:rgba(178,64,64,.22);border-color:#b85a5a}
+  .quiz-feedback{min-height:22px;margin-top:12px;font-weight:700;font-size:.92rem}
+  .quiz-feedback.ok{color:var(--gold2)}
+  .quiz-feedback.no{color:#e08a8a}
+  .quiz-next{margin-top:12px;width:100%;border:0;border-radius:12px;padding:12px;font-family:inherit;font-size:.95rem;font-weight:800;
+        background:linear-gradient(135deg,var(--orange),var(--orange2));color:#fff;cursor:pointer}
+  .quiz-next:disabled{opacity:.35;cursor:default}
+  .quiz-end{text-align:center;padding:28px 18px}
+  .quiz-end h3{font-size:1.3rem;margin-bottom:8px}
+  .quiz-end p{color:var(--muted);margin-bottom:16px}
+  .quiz-restart{border:1px solid rgba(233,181,72,.4);background:transparent;color:var(--gold2);border-radius:12px;
+        padding:11px 22px;font-family:inherit;font-weight:700;cursor:pointer}
+  .qp{position:absolute;left:50%;top:42%;width:7px;height:7px;border-radius:50%;pointer-events:none;animation:qpFly .7s ease-out forwards}
+  .qp-ok{background:var(--gold);box-shadow:0 0 6px rgba(233,181,72,.8)}
+  .qp-no{background:#c66;box-shadow:0 0 6px rgba(178,64,64,.7)}
+  @keyframes qpFly{to{transform:translate(var(--dx),var(--dy)) scale(.2);opacity:0}}
+  @keyframes qpShake{0%,100%{transform:translateX(0)}25%{transform:translateX(-5px)}75%{transform:translateX(5px)}}
+  .quiz-card.shake{animation:qpShake .3s ease 2}
 
   footer{margin-top:52px;color:var(--muted);font-size:.9rem;text-align:center;line-height:1.7}
   footer .culture{margin-top:8px;color:var(--muted);font-style:italic}
@@ -487,7 +507,7 @@
   </div>
 
   <h2 id="faq" class="reveal" data-i18n="faqTitle">Frequently asked questions</h2>
-  <div class="faq reveal" id="faqList"></div>
+  <div class="quiz reveal" id="quizBox"></div>
 
   <footer class="reveal">
     <p data-i18n="footer"></p>
@@ -513,7 +533,7 @@
 </div>
 
 <audio id="sampleAudio" preload="none"></audio>
-<script src="config.js?v=50"></script>
+<script src="config.js?v=51"></script>
 <script>
   const params = new URLSearchParams(location.search);
   const HOME_CODES = ["en", "bm"];
@@ -647,13 +667,88 @@
     tl.appendChild(d);
   });
 
-  // FAQ 手风琴
-  const faqList = document.getElementById("faqList");
-  (T.faqItems || []).forEach(f => {
-    const d = document.createElement("details");
-    d.innerHTML = `<summary>${f.q}</summary><p>${f.a}</p>`;
-    faqList.appendChild(d);
-  });
+  // ---------- Q&A quiz ----------
+  const quizBox = document.getElementById("quizBox");
+  const QUESTIONS = T.quiz || [];
+  let qi = 0, score = 0, answered = false;
+  let actx = null;
+  function quizTone(freq, dur, type, delay, vol) {
+    try {
+      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+      const o = actx.createOscillator(), g = actx.createGain();
+      o.type = type || "sine"; o.frequency.value = freq;
+      const t0 = actx.currentTime + (delay || 0);
+      g.gain.setValueAtTime(vol || 0.12, t0);
+      g.gain.exponentialRampToValueAtTime(0.001, t0 + dur);
+      o.connect(g); g.connect(actx.destination);
+      o.start(t0); o.stop(t0 + dur);
+    } catch (e) {}
+  }
+  function quizSfx(ok) {
+    if (ok) { quizTone(523, .12, "sine", 0, .12); quizTone(784, .2, "sine", .1, .12); }
+    else { quizTone(150, .22, "square", 0, .07); }
+  }
+  function quizBurst(card, ok) {
+    for (let k = 0; k < 14; k++) {
+      const s = document.createElement("span");
+      s.className = "qp " + (ok ? "qp-ok" : "qp-no");
+      const ang = Math.random() * Math.PI * 2, d = 42 + Math.random() * 58;
+      s.style.setProperty("--dx", Math.cos(ang) * d + "px");
+      s.style.setProperty("--dy", Math.sin(ang) * d + "px");
+      card.appendChild(s);
+      setTimeout(() => s.remove(), 750);
+    }
+  }
+  function renderQuiz() {
+    answered = false;
+    if (qi >= QUESTIONS.length) { renderQuizEnd(); return; }
+    const item = QUESTIONS[qi];
+    quizBox.innerHTML = `
+      <div class="quiz-card" id="quizCard">
+        <div class="quiz-top">
+          <span>${T.quizProgress.replace("{n}", qi + 1)}</span>
+          <span class="quiz-score">★ ${score}</span>
+        </div>
+        <h3 class="quiz-q">${item.q}</h3>
+        <div class="quiz-opts">
+          ${item.opts.map((o, i) => `<button class="quiz-opt" data-i="${i}">${o}</button>`).join("")}
+        </div>
+        <div class="quiz-feedback" id="quizFb"></div>
+        <button class="quiz-next" id="quizNext" disabled>${T.quizNext}</button>
+      </div>`;
+    const card = document.getElementById("quizCard");
+    const fb = document.getElementById("quizFb");
+    const next = document.getElementById("quizNext");
+    const opts = Array.from(card.querySelectorAll(".quiz-opt"));
+    opts.forEach(btn => {
+      btn.onclick = () => {
+        if (answered) return;
+        answered = true;
+        const chosen = Number(btn.dataset.i);
+        const ok = chosen === item.a;
+        opts.forEach(b => b.disabled = true);
+        btn.classList.add(ok ? "sel-ok" : "sel-no");
+        fb.classList.add(ok ? "ok" : "no");
+        fb.textContent = ok ? T.quizCorrect : T.quizWrong;
+        if (ok) score++;
+        card.querySelector(".quiz-score").textContent = "★ " + score;
+        quizSfx(ok);
+        quizBurst(card, ok);
+        if (!ok) card.classList.add("shake");
+        next.disabled = false;
+      };
+    });
+    next.onclick = () => { qi++; renderQuiz(); };
+  }
+  function renderQuizEnd() {
+    quizBox.innerHTML = `
+      <div class="quiz-card quiz-end">
+        <h3>${T.quizScore.replace("{n}", score)}</h3>
+        <button class="quiz-restart" id="quizRestart">${T.quizRestart}</button>
+      </div>`;
+    document.getElementById("quizRestart").onclick = () => { qi = 0; score = 0; renderQuiz(); };
+  }
+  if (QUESTIONS.length) renderQuiz();
 
   // ---------- 画廊轮播 ----------
   const strip = document.getElementById("galleryStrip");
