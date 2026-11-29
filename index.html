@@ -511,7 +511,7 @@
 </div>
 
 <audio id="sampleAudio" preload="none"></audio>
-<script src="config.js?v=49"></script>
+<script src="config.js?v=50"></script>
 <script>
   const params = new URLSearchParams(location.search);
   const HOME_CODES = ["en", "bm"];
@@ -618,7 +618,12 @@
   (T.aboutChars || []).forEach(c => {
     const a = document.createElement("a");
     a.className = "char";
-    a.href = `viewer.html?page=${c.page}&lang=${lang}`;
+    if (c.model) {
+      a.href = "#";
+      a.onclick = e => { e.preventDefault(); openCharModal(c); };
+    } else {
+      a.href = `viewer.html?page=${c.page}&lang=${lang}`;
+    }
     a.innerHTML = `<span class="photo"><img src="${c.img}" alt="${c.name}" loading="lazy"></span><b>${c.name}</b><p>${c.role}</p>`;
     charRow.appendChild(a);
   });
@@ -668,6 +673,13 @@
     modalTitle.textContent = label;
     modalLoading.style.display = "flex";
     modalFrame.src = "viewer.html?page=" + num + "&lang=" + lang;
+    modal.classList.add("open");
+    document.body.style.overflow = "hidden";
+  }
+  function openCharModal(c) {
+    modalTitle.textContent = c.name;
+    modalLoading.style.display = "flex";
+    modalFrame.src = "viewer.html?model=" + c.model + "&name=" + encodeURIComponent(c.name) + "&lang=" + lang;
     modal.classList.add("open");
     document.body.style.overflow = "hidden";
   }

@@ -76,7 +76,7 @@
 
   <audio id="narration" preload="auto" loop></audio>
 
-  <script src="config.js?v=42"></script>
+  <script src="config.js?v=43"></script>
   <script>
     const params = new URLSearchParams(location.search);
     const total = CONFIG.pages.length;
@@ -85,6 +85,11 @@
     let lang = params.get("lang") || localStorage.getItem("lang") || "en";
     if (!CONFIG.languages.some(l => l.code === lang)) lang = CONFIG.languages[0].code;
     const T = CONFIG.ui[lang] || CONFIG.ui.en;
+
+    // 角色模式：?model=xxx.glb&name=Tanaki 加载独立角色，不播页语音、不显示翻页
+    const modelOverride = params.get("model");
+    const charName = params.get("name");
+    const isChar = !!modelOverride;
 
     const audio   = document.getElementById("narration");
     const modelEl = document.getElementById("model");
@@ -148,6 +153,18 @@
       const cam3 = camEl.getObject3D("camera") || sceneEl.camera;
       if (!obj || !cam3) return;
       sceneEl.object3D.updateMatrixWorld(true);
+
+      // 角色模式：蒙皮绑定包围盒不准，用固定全身取景，避免模型被裁或偏小
+      if (isChar) {
+        orbit.tx = 0; orbit.ty = 0.8; orbit.tz = 0;
+        baseDist = 2.1;
+        orbit.min = 0.8; orbit.max = 5;
+        if (!userZoom) { orbit.dist = 2.1; orbit.az = 0; orbit.el = 16; }
+        camReady = true;
+        applyCam();
+        return;
+      }
+
       const box = new THREE.Box3().setFromObject(obj);
       if (box.isEmpty()) return;
       const ctr = box.getCenter(new THREE.Vector3());
@@ -159,13 +176,13 @@
       const aspect = vw / vh;
 
       const halfW = size.x / 2, halfH = size.y / 2, halfD = size.z / 2;
-      orbit.tx = ctr.x; orbit.ty = ctr.y - halfH * 0.08; orbit.tz = ctr.z;
+      orbit.tx = ctr.x; orbit.ty = ctr.y - halfH * (isChar ? 0.02 : 0.08); orbit.tz = ctr.z;
 
       const vfov = ((cam3.fov || 50) * Math.PI) / 180;
       const hfov = 2 * Math.atan(Math.tan(vfov / 2) * aspect);
       const dW = halfW / Math.tan(hfov / 2);
       const dH = halfH / Math.tan(vfov / 2);
-      let final = (Math.max(dW, dH) + halfD * 0.9) * 1.16;
+      let final = (Math.max(dW, dH) + halfD * 0.9) * (isChar ? 1.5 : 1.16);
       if (!isFinite(final) || final <= 0) final = 4;
       final = clamp(final, 0.6, 40);
 
@@ -257,7 +274,7 @@
           if (camReady) applyCam();
         }
       } else {
-        orbit.az -= dx * 0.35;
+        orbit.az += dx * 0.35;
         orbit.el = clamp(orbit.el + dy * 0.35, -6, 70);
         if (camReady) applyCam();
       }
@@ -335,11 +352,11 @@
     let slowTimer = null;
     function render() {
       const p = CONFIG.pages[page - 1];
-      titleEl.textContent = T.pageWord + " " + page + " / " + total;
+      titleEl.textContent = isChar ? (charName || "") : (T.pageWord + " " + page + " / " + total);
       noteEl.style.display = "block";
       noteEl.innerHTML = T.loading;
       modelEl.setAttribute("visible", "true");
-      modelEl.setAttribute("src", new URLSearchParams(location.search).get("model") || p.model);
+      modelEl.setAttribute("src", modelOverride || p.model);
       camReady = false; userZoom = false;
       turntable.object3D.rotation.y = 0;
 
@@ -350,11 +367,13 @@
         }
       }, 6000);
 
-      if (p.audio[lang]) {
+      if (!isChar && p.audio[lang]) {
         audio.src = p.audio[lang];
         audio.currentTime = 0;
         audio.play().catch(() => {});
       }
+      prev.style.display = isChar ? "none" : "";
+      next.style.display = isChar ? "none" : "";
       prev.disabled = page === 1;
       next.disabled = page === total;
     }

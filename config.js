@@ -87,8 +87,8 @@ CONFIG.ui = {
     aboutP1: "In the quiet Dusun village by the Crocker Range in Tambunan, a long drought dries the river, the wells and the rice fields. The villagers turn on Ina, a bobolian healer, and blame her strange ways for the misfortune.",
     aboutP2: "When the river spirit demands one life to bring the water back, Tanaki — Ina’s kind, hardworking son — offers himself willingly. The river flows again, and it is named Sungai Tanaki, a lasting memorial to a mother’s love and a son’s sacrifice.",
     aboutChars: [
-      { name: "Tanaki", role: "A good, hardworking son who gives his life to save the village.", img: "assets/pages/char-tanaki.jpg?v=1", page: 4 },
-      { name: "Ina",    role: "A bobolian healer and Tanaki’s devoted mother.", img: "assets/pages/char-ina.jpg?v=1", page: 6 },
+      { name: "Tanaki", role: "A good, hardworking son who gives his life to save the village.", img: "assets/pages/char-tanaki.jpg?v=1", model: "assets/models/char-tanaki.glb?v=1", page: 4 },
+      { name: "Ina",    role: "A bobolian healer and Tanaki’s devoted mother.", img: "assets/pages/char-ina.jpg?v=1", model: "assets/models/char-ina.glb?v=1", page: 6 },
     ],
     navPages: "Page",
     navLangs: "Language",
@@ -168,8 +168,8 @@ CONFIG.ui = {
     aboutP1: "Di kampung Dusun yang tenang di lereng Banjaran Crocker, Tambunan, kemarau panjang mengeringkan sungai, perigi dan sawah. Penduduk menuding jari kepada Ina, seorang bobolian, dan menyalahkan ilmu peliknya atas bala itu.",
     aboutP2: "Apabila roh sungai menuntut satu nyawa untuk mengembalikan air, Tanaki — anak Ina yang baik dan rajin — rela mengorbankan dirinya. Sungai mengalir semula dan dinamakan Sungai Tanaki, sebagai peringatan abadi kasih seorang ibu dan pengorbanan seorang anak.",
     aboutChars: [
-      { name: "Tanaki", role: "Anak yang baik dan rajin, berkorban untuk menyelamatkan kampung.", img: "assets/pages/char-tanaki.jpg?v=1", page: 4 },
-      { name: "Ina",    role: "Seorang bobolian dan ibu Tanaki yang penyayang.", img: "assets/pages/char-ina.jpg?v=1", page: 6 },
+      { name: "Tanaki", role: "Anak yang baik dan rajin, berkorban untuk menyelamatkan kampung.", img: "assets/pages/char-tanaki.jpg?v=1", model: "assets/models/char-tanaki.glb?v=1", page: 4 },
+      { name: "Ina",    role: "Seorang bobolian dan ibu Tanaki yang penyayang.", img: "assets/pages/char-ina.jpg?v=1", model: "assets/models/char-ina.glb?v=1", page: 6 },
     ],
     navPages: "Halaman",
     navLangs: "Bahasa",
@@ -249,8 +249,8 @@ CONFIG.ui = {
     aboutP1: "Id kampung Dusun omboi id liling Banjaran Crocker, Tambunan, o kakapou poghosoi o sungai, sumorok om sawah. Tulun nopantang Ina, bobolian, om nopomokod do ngaladan o dohino.",
     aboutP2: "Okoroh roh sungai minampo iso' nyawa do mobalik o logou, Tanaki — anak Ina popogoson om gosop — omohod pangombal. Sungai momoulid om ndaarai Sungai Tanaki, do pangorisan omboi tokou om pangombalan anak.",
     aboutChars: [
-      { name: "Tanaki", role: "Anak popogoson om gosop, omohod nyawa nu mongosolok kampung.", img: "assets/pages/char-tanaki.jpg?v=1", page: 4 },
-      { name: "Ina",    role: "Bobolian om emak Tanaki ombotis.", img: "assets/pages/char-ina.jpg?v=1", page: 6 },
+      { name: "Tanaki", role: "Anak popogoson om gosop, omohod nyawa nu mongosolok kampung.", img: "assets/pages/char-tanaki.jpg?v=1", model: "assets/models/char-tanaki.glb?v=1", page: 4 },
+      { name: "Ina",    role: "Bobolian om emak Tanaki ombotis.", img: "assets/pages/char-ina.jpg?v=1", model: "assets/models/char-ina.glb?v=1", page: 6 },
     ],
     navPages: "Kayatan",
     navLangs: "Boros",
