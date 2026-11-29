@@ -105,6 +105,7 @@ CONFIG.ui = {
     quizNameLabel: "Your name",
     quizNamePh: "Type your name",
     quizDownload: "Download Certificate",
+    quizPrep: "Preparing certificate…",
     quizMedal: "Brave AR Reader",
     quizCertLine: "has completed the Sungai Tanaki AR story quiz",
     quiz: [
@@ -204,6 +205,7 @@ CONFIG.ui = {
     quizNameLabel: "Nama anda",
     quizNamePh: "Masukkan nama anda",
     quizDownload: "Muat Turun Sijil",
+    quizPrep: "Menyiapkan sijil…",
     quizMedal: "Pembaca AR Berani",
     quizCertLine: "telah menyiapkan kuiz cerita Sungai Tanaki AR",
     quiz: [
@@ -303,6 +305,7 @@ CONFIG.ui = {
     quizNameLabel: "Ngaran koong",
     quizNamePh: "Tulis ngaran koong",
     quizDownload: "Undoh Sijil",
+    quizPrep: "Siapopo sijil…",
     quizMedal: "Pembaca AR Koong",
     quizCertLine: "mantapopo kuiz cerita Sungai Tanaki AR",
     quiz: [
