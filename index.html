@@ -601,6 +601,14 @@
   renderLangPanel(activeLang);
   sampleAudio.addEventListener("ended", resetSample);
 
+  // 滚出 Language 区块、切到后台或离开页面，样片立即停止
+  const langsEl = document.getElementById("langs");
+  if (langsEl) {
+    new IntersectionObserver(es => { if (!es[0].isIntersecting) resetSample(); }, { threshold: 0 }).observe(langsEl);
+  }
+  document.addEventListener("visibilitychange", () => { if (document.hidden) resetSample(); });
+  window.addEventListener("pagehide", () => { sampleAudio.pause(); sampleAudio.currentTime = 0; });
+
   // 顶栏迷你语言切换
   const mini = document.getElementById("miniLang");
   HOME_LANGS.forEach(L => {
@@ -674,14 +682,14 @@
   function openModal(num, label) {
     modalTitle.textContent = label;
     modalLoading.style.display = "flex";
-    modalFrame.src = "viewer.html?v=3&page=" + num + "&lang=" + lang;
+    modalFrame.src = "viewer.html?v=4&page=" + num + "&lang=" + lang;
     modal.classList.add("open");
     document.body.style.overflow = "hidden";
   }
   function openCharModal(c) {
     modalTitle.textContent = c.name;
     modalLoading.style.display = "flex";
-    modalFrame.src = "viewer.html?v=3&model=" + c.model + "&name=" + encodeURIComponent(c.name) + "&lang=" + lang;
+    modalFrame.src = "viewer.html?v=4&model=" + c.model + "&name=" + encodeURIComponent(c.name) + "&lang=" + lang;
     modal.classList.add("open");
     document.body.style.overflow = "hidden";
   }

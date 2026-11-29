@@ -308,6 +308,10 @@
       if (camReady) applyCam();
     }, { passive: false });
 
+    // 切到后台或离开页面，narration 立即暂停
+    document.addEventListener("visibilitychange", () => { if (document.hidden) audio.pause(); });
+    window.addEventListener("pagehide", () => { audio.pause(); });
+
     /* ---------------- 每帧：动画 + 自转 ---------------- */
     const DBG = params.get("debug") === "1";
     let dbgLast = 0;
