@@ -315,7 +315,7 @@
   .quiz-end h3{font-size:1.3rem;margin-bottom:8px}
   .quiz-end p{color:var(--muted);margin-bottom:16px}
   .quiz-restart{border:1px solid rgba(233,181,72,.4);background:transparent;color:var(--gold2);border-radius:12px;
-        padding:11px 22px;font-family:inherit;font-weight:700;cursor:pointer;margin-top:18px;display:inline-block}
+        padding:11px 22px;font-family:inherit;font-weight:700;cursor:pointer;margin-top:18px;width:100%;display:block}
   .cert{margin-top:16px;border:1px solid rgba(233,181,72,.35);border-radius:16px;padding:20px 18px;text-align:center;
         background:linear-gradient(160deg,rgba(233,181,72,.1),rgba(28,58,40,.45))}
   .cert-medal{font-size:2.4rem;line-height:1}
@@ -785,12 +785,16 @@
     });
     next.onclick = () => { qi++; renderQuiz(); };
   }
-  let certTemplateImg = null;
+  let certTemplateImg = null, certSigImg = null;
   function ensureCertTemplate() {
     if (!certTemplateImg) {
       certTemplateImg = new Image();
       certTemplateImg.onerror = () => { certTemplateImg._err = true; };
       certTemplateImg.src = "assets/certs/cert-template.jpg";
+    }
+    if (!certSigImg) {
+      certSigImg = new Image();
+      certSigImg.src = "assets/certs/signature-brandon.png";
     }
     return certTemplateImg;
   }
@@ -822,7 +826,11 @@
       x.fillStyle = brown;
       x.font = "28px Georgia";
       x.fillText(new Date().toLocaleDateString("en-GB", { year: "numeric", month: "long", day: "numeric" }), 1000, 902);
-      x.font = "bold 30px Georgia";
+      if (certSigImg && certSigImg.naturalWidth) {
+        const sw = 220, sh = sw * certSigImg.height / certSigImg.width;
+        x.drawImage(certSigImg, 545 - sw / 2, 1052 - sh, sw, sh);
+      }
+      x.font = "bold 26px Georgia";
       x.fillText("Brandon Yong Hua Qing", 545, 1118);
       x.font = "bold 24px Georgia";
       x.fillText("HEAD OF STUDIO 9", 545, 1158);
@@ -842,9 +850,13 @@
         if (/iPad|iPhone|iPod/.test(navigator.userAgent)) window.open(u, "_blank");
       }, "image/png");
     };
-    if (img.complete && img.naturalWidth) render();
+    const sigOk = !certSigImg || (certSigImg.complete && certSigImg.naturalWidth);
+    if ((img.complete && img.naturalWidth) && sigOk) render();
     else if (img._err) render();
-    else { img.onload = render; img.onerror = render; }
+    else {
+      img.onload = render; img.onerror = render;
+      if (certSigImg) { certSigImg.onload = render; certSigImg.onerror = render; }
+    }
   }
   function renderQuizEnd() {
     const today = new Date().toLocaleDateString();
