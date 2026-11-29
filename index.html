@@ -66,12 +66,11 @@
          color:var(--cream);text-decoration:none;font-size:1.15rem}
   .brand .mark{width:30px;height:30px;border-radius:9px;background:linear-gradient(135deg,var(--gold),var(--orange2));
          display:flex;align-items:center;justify-content:center;color:#2a1a05;font-size:1rem}
-  .nav-links{display:flex;gap:12px;flex-wrap:wrap;color:var(--cream);font-size:.9rem}
-  .nav-links a{color:inherit;text-decoration:none;transition:all .2s;position:relative;
-    padding:8px 14px;border:1px solid rgba(233,181,72,.28);border-radius:12px;
-    background:rgba(255,255,255,.06);font-weight:600}
-  .nav-links a:hover{color:var(--gold2);border-color:rgba(233,181,72,.55);background:rgba(233,181,72,.1)}
-  .nav-links a.active{color:var(--gold2);border-color:var(--gold);background:rgba(233,181,72,.14)}
+  .nav-links{display:flex;gap:22px;color:var(--cream);font-size:.95rem}
+  .nav-links a{color:inherit;text-decoration:none;transition:color .2s;position:relative;padding:4px 0}
+  .nav-links a:hover{color:var(--gold2)}
+  .nav-links a.active{color:var(--gold2)}
+  .nav-links a.active::after{content:"";position:absolute;left:0;right:0;bottom:-2px;height:2px;background:var(--gold);border-radius:2px}
   .nav-right{display:flex;gap:10px;align-items:center}
   .mini-lang{display:flex;background:rgba(255,255,255,.07);border-radius:999px;padding:3px}
   .mini-lang button{background:transparent;border:0;color:var(--muted);font-weight:700;
@@ -337,8 +336,8 @@
   @media (max-width:760px){
     html{font-size:18px}
     .nav{padding:10px 14px;gap:8px}
-    .nav-links{order:3;flex-basis:100%;justify-content:center;flex-wrap:wrap;gap:10px;font-size:.85rem}
-    .nav-links a{padding:7px 12px;border-radius:10px}
+    .nav-links{order:3;flex-basis:100%;justify-content:center;flex-wrap:wrap;gap:16px;font-size:.85rem}
+    .nav-links a{padding:6px 0}
     .hero{grid-template-columns:1fr;gap:22px;text-align:center}
     .book{order:-1;width:min(240px,70vw)}
     .badge{margin:0 auto 16px}
