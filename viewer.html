@@ -156,10 +156,10 @@
 
       // 角色模式：蒙皮绑定包围盒不准，用固定全身取景，避免模型被裁或偏小
       if (isChar) {
-        orbit.tx = 0; orbit.ty = 0.8; orbit.tz = 0;
-        baseDist = 2.1;
-        orbit.min = 0.8; orbit.max = 5;
-        if (!userZoom) { orbit.dist = 2.1; orbit.az = 0; orbit.el = 16; }
+        orbit.tx = 0; orbit.ty = 0.62; orbit.tz = 0;
+        baseDist = 2.5;
+        orbit.min = 0.9; orbit.max = 6;
+        if (!userZoom) { orbit.dist = 2.5; orbit.az = 0; orbit.el = 14; }
         camReady = true;
         applyCam();
         return;
