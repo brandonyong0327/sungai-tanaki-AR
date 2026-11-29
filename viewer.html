@@ -257,7 +257,7 @@
           if (camReady) applyCam();
         }
       } else {
-        orbit.az += dx * 0.35;
+        orbit.az -= dx * 0.35;
         orbit.el = clamp(orbit.el + dy * 0.35, -6, 70);
         if (camReady) applyCam();
       }
