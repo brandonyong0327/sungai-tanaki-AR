@@ -589,7 +589,7 @@
     b.role = "tab";
     b.dataset.code = L.code;
     b.textContent = L.label;
-    b.onclick = () => { activeLang = L.code; paintTabs(); renderLangPanel(L.code); };
+    b.onclick = () => { activeLang = L.code; resetSample(); paintTabs(); renderLangPanel(L.code); };
     langTabs.appendChild(b);
   });
   function paintTabs() {
