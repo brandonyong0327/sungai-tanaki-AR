@@ -344,6 +344,15 @@
     .about-grid{grid-template-columns:1fr;gap:22px}
     .cell{flex-basis:148px}
     .g-arrow{display:none}
+    /* 手机端减重：降低模糊半径与光斑透明度 */
+    #bg-art{filter:blur(18px) saturate(1.1)}
+    .bokeh{filter:blur(16px);opacity:.12}
+    #bg-mist{opacity:.7}
+    /* 关闭书本常驻浮动动画，降低导航毛玻璃与多余波纹 */
+    .book-front{animation:none}
+    .nav-bar{backdrop-filter:blur(6px);-webkit-backdrop-filter:blur(6px)}
+    .wave-c{display:none}
+    .spark,.firefly{box-shadow:none}
   }
 
   @media (prefers-reduced-motion: reduce){
@@ -499,7 +508,7 @@
 </div>
 
 <audio id="sampleAudio" preload="none"></audio>
-<script src="config.js?v=45"></script>
+<script src="config.js?v=46"></script>
 <script>
   const params = new URLSearchParams(location.search);
   const HOME_CODES = ["en", "bm"];
@@ -674,7 +683,7 @@
 
   // 漂浮金尘
   const sp = document.getElementById("sparkles");
-  const dustCount = reduceMotion ? 0 : (coarse ? 10 : 22);
+  const dustCount = reduceMotion ? 0 : (coarse ? 6 : 22);
   for (let i = 0; i < dustCount; i++) {
     const s = document.createElement("i");
     s.className = "spark";
@@ -685,7 +694,7 @@
     sp.appendChild(s);
   }
   // 萤火（明暗闪烁）
-  const fireCount = reduceMotion ? 0 : (coarse ? 3 : 6);
+  const fireCount = reduceMotion ? 0 : (coarse ? 2 : 6);
   for (let i = 0; i < fireCount; i++) {
     const f = document.createElement("i");
     f.className = "firefly";
@@ -697,7 +706,7 @@
   }
   // 漂浮树叶
   const leavesEl = document.getElementById("leaves");
-  const leafCount = reduceMotion ? 0 : (coarse ? 4 : 8);
+  const leafCount = reduceMotion ? 0 : (coarse ? 3 : 8);
   for (let i = 0; i < leafCount; i++) {
     const l = document.createElement("i");
     l.className = "leaf";
@@ -709,7 +718,7 @@
   }
   // 水滴（进入故事区块时缓缓下落）
   const dropsEl = document.getElementById("drops");
-  const dropCount = reduceMotion ? 0 : (coarse ? 4 : 7);
+  const dropCount = reduceMotion ? 0 : (coarse ? 3 : 7);
   for (let i = 0; i < dropCount; i++) {
     const d = document.createElement("i");
     d.className = "raindrop";
@@ -720,8 +729,9 @@
   }
   // 背景柔光斑
   const bokehEl = document.getElementById("bokeh");
+  const bokehCount = reduceMotion ? 0 : (coarse ? 2 : 4);
   if (!reduceMotion) {
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; i < bokehCount; i++) {
       const b = document.createElement("i");
       b.className = "bokeh";
       const size = 90 + Math.random() * 120;
@@ -750,13 +760,18 @@
     });
   });
 
-  // 三层山峦视差（远慢近快）
+  // 三层山峦视差 + 背景配色：统一 rAF 节流，空闲即停，避免每帧重绘
   const layers = [["mFar", .05], ["mMid", .12], ["mNear", .2]]
     .map(([id, r]) => ({ el: document.getElementById(id), r }));
-  if (!reduceMotion) {
-    addEventListener("scroll", () => {
-      layers.forEach(l => { l.el.style.transform = "translateY(" + (scrollY * l.r) + "px)"; });
-    }, { passive: true });
+  let scrollRaf = null;
+  function onScrollFrame() {
+    scrollRaf = null;
+    if (!reduceMotion) layers.forEach(l => { l.el.style.transform = "translateY(" + (scrollY * l.r) + "px)"; });
+    applyTint();
+  }
+  function scheduleScroll() {
+    if (scrollRaf || reduceMotion) return;
+    scrollRaf = requestAnimationFrame(onScrollFrame);
   }
 
   // 背景滚动渐变：绿 → 暖金黄 → 绿（连续插值 + 缓动，不跳色）
@@ -765,12 +780,12 @@
   const C_Y = { a:[112,78,26], b:[150,102,38], glow:[233,181,72], ga:.32 };
   const tintMix = (x, z, t) => x.map((v, i) => Math.round(v + (z[i] - v) * t));
   const tintRgba = (c, a) => `rgba(${c[0]},${c[1]},${c[2]},${a})`;
-  let tint = 0;
+  let tint = 0, tintRaf = null;
   function applyTint() {
     const max = document.documentElement.scrollHeight - innerHeight;
     const p = max > 0 ? scrollY / max : 0;
     const target = p < .5 ? p * 2 : (1 - p) * 2;   // 钟形：两端 0，中间 1
-    tint += (target - tint) * .1;                    // 缓动，急停也平滑
+    tint += (target - tint) * .18;                  // 缓动，急停也平滑
     const A = tintMix(C_G.a, C_Y.a, tint);
     const B = tintMix(C_G.b, C_Y.b, tint);
     const G = tintMix(C_G.glow, C_Y.glow, tint);
@@ -779,11 +794,13 @@
     tintRoot.style.setProperty("--tintB", tintRgba(B, .88));
     tintRoot.style.setProperty("--tintC", tintRgba(B, .92));
     tintRoot.style.setProperty("--glowBot", tintRgba(G, ga));
-    if (!reduceMotion) requestAnimationFrame(applyTint);
+    if (!reduceMotion && Math.abs(target - tint) > .005) {
+      tintRaf = requestAnimationFrame(applyTint);
+    } else { tintRaf = null; }
   }
   applyTint();
   if (!reduceMotion) {
-    addEventListener("scroll", applyTint, { passive: true });
+    addEventListener("scroll", scheduleScroll, { passive: true });
   }
 
   // 进入故事区块时水滴显现
