@@ -789,7 +789,7 @@
     });
     next.onclick = () => { qi++; renderQuiz(); };
   }
-  let certTemplateImg = null, certSigImg = null;
+  let certTemplateImg = null, certSigImg = null, certHayleyImg = null;
   function ensureCertTemplate() {
     if (!certTemplateImg) {
       certTemplateImg = new Image();
@@ -799,6 +799,10 @@
     if (!certSigImg) {
       certSigImg = new Image();
       certSigImg.src = "assets/certs/signature-brandon.png";
+    }
+    if (!certHayleyImg) {
+      certHayleyImg = new Image();
+      certHayleyImg.src = "assets/certs/signature-hayley.png";
     }
     return certTemplateImg;
   }
@@ -834,6 +838,10 @@
         const sw = 220, sh = sw * certSigImg.height / certSigImg.width;
         x.drawImage(certSigImg, 545 - sw / 2, 1052 - sh, sw, sh);
       }
+      if (certHayleyImg && certHayleyImg.naturalWidth) {
+        const sw = 220, sh = sw * certHayleyImg.height / certHayleyImg.width;
+        x.drawImage(certHayleyImg, 1455 - sw / 2, 1052 - sh, sw, sh);
+      }
       x.strokeStyle = brown; x.lineWidth = 3;
       x.font = "bold 26px Georgia";
       const leftName = "Brandon Yong Hua Qing";
@@ -851,12 +859,14 @@
       x.fillText("VICE HEAD OF STUDIO 9", 1455, 1158);
       if (cb) cb(c);
     };
-    const sigOk = !certSigImg || (certSigImg.complete && certSigImg.naturalWidth);
+    const sigOk = (!certSigImg || (certSigImg.complete && certSigImg.naturalWidth)) &&
+                  (!certHayleyImg || (certHayleyImg.complete && certHayleyImg.naturalWidth));
     if ((img.complete && img.naturalWidth) && sigOk) render();
     else if (img._err) render();
     else {
       img.onload = render; img.onerror = render;
       if (certSigImg) { certSigImg.onload = render; certSigImg.onerror = render; }
+      if (certHayleyImg) { certHayleyImg.onload = render; certHayleyImg.onerror = render; }
     }
     return c;
   }
