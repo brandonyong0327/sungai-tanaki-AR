@@ -836,11 +836,11 @@
       x.fillText(new Date().toLocaleDateString("en-GB", { year: "numeric", month: "long", day: "numeric" }), 1000, 902);
       if (certSigImg && certSigImg.naturalWidth) {
         const sw = 220, sh = sw * certSigImg.height / certSigImg.width;
-        x.drawImage(certSigImg, 545 - sw / 2, 1052 - sh, sw, sh);
+        x.drawImage(certSigImg, 545 - sw / 2, 1088 - sh, sw, sh);
       }
       if (certHayleyImg && certHayleyImg.naturalWidth) {
         const sw = 220, sh = sw * certHayleyImg.height / certHayleyImg.width;
-        x.drawImage(certHayleyImg, 1455 - sw / 2, 1052 - sh, sw, sh);
+        x.drawImage(certHayleyImg, 1455 - sw / 2, 1088 - sh, sw, sh);
       }
       x.strokeStyle = brown; x.lineWidth = 3;
       x.font = "bold 26px Georgia";
