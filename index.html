@@ -276,8 +276,6 @@
         transition:transform .25s,box-shadow .25s,border-color .25s}
   .cell:hover{transform:translateY(-6px) rotateX(4deg);border-color:rgba(233,181,72,.55);
         box-shadow:0 16px 34px rgba(0,0,0,.4),0 0 0 1px rgba(233,181,72,.25)}
-  .cell .ph{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;
-            font-size:1.8rem;font-weight:700;color:#4f7458}
   .cell img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;display:block;transition:transform .35s}
   .cell:hover img{transform:scale(1.07)}
   .cell span{position:absolute;left:6px;right:6px;bottom:6px;background:rgba(0,0,0,.68);padding:5px 6px;
@@ -936,8 +934,7 @@
     a.className = "cell";
     a.dataset.page = num;
     const label = T.pageWord + " " + num;
-    a.innerHTML = `<div class="ph">${num}</div>
-        <img src="${p.modelThumb}" alt="${label}" onerror="this.remove()"/>
+    a.innerHTML = `<img src="${p.modelThumb}" alt="${label}" onerror="this.remove()"/>
         <div class="hint">${T.galleryHint}</div>
         <span>${live.includes(num) ? "📷 " : ""}${label}</span>`;
     a.onclick = () => openModal(num, label);
