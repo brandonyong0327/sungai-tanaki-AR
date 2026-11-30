@@ -951,14 +951,14 @@
   function openModal(num, label) {
     modalTitle.textContent = label;
     modalLoading.style.display = "flex";
-    modalFrame.src = "viewer.html?v=8&page=" + num + "&lang=" + lang;
+    modalFrame.src = "viewer.html?v=9&page=" + num + "&lang=" + lang;
     modal.classList.add("open");
     document.body.style.overflow = "hidden";
   }
   function openCharModal(c) {
     modalTitle.textContent = c.name;
     modalLoading.style.display = "flex";
-    modalFrame.src = "viewer.html?v=8&model=" + c.model + "&name=" + encodeURIComponent(c.name) + "&lang=" + lang;
+    modalFrame.src = "viewer.html?v=9&model=" + c.model + "&name=" + encodeURIComponent(c.name) + "&lang=" + lang;
     modal.classList.add("open");
     document.body.style.overflow = "hidden";
   }
