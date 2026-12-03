@@ -360,36 +360,32 @@
     pivot.setAttribute("scale", { x: zoom, y: zoom, z: zoom });
   }
 
-  function modelLocalBox(obj) {
-    obj.updateWorldMatrix(true, true);
-    const inv = new THREE.Matrix4().copy(obj.matrixWorld).invert();
-    const box = new THREE.Box3();
-    obj.traverse(o => {
-      if (!o.isMesh || !o.geometry) return;
-      if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
-      if (!o.geometry.boundingBox) return;
-      const mm = new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld);
-      box.union(o.geometry.boundingBox.clone().applyMatrix4(mm));
-    });
-    return box;
+  function anchorLocalBox(el, parentEl) {
+    const obj = el.getObject3D("mesh");
+    if (!obj || !parentEl) return null;
+    sceneEl.object3D.updateMatrixWorld(true);
+    const inv = new THREE.Matrix4().copy(parentEl.object3D.matrixWorld).invert();
+    const worldBox = new THREE.Box3().setFromObject(obj);
+    if (worldBox.isEmpty()) return null;
+    return worldBox.applyMatrix4(inv);
   }
 
   function fitAnchorModel(el) {
     const obj = el.getObject3D("mesh");
     if (!obj || !activeAnchorEl) return;
+    // 先只施加平躺朝向，包围盒直接换算到锚点局部坐标，避免手动换算坐标轴导致偏移。
     el.setAttribute("scale", "1 1 1");
     el.setAttribute("position", "0 0 0");
-    const box = modelLocalBox(obj);
-    if (!box || box.isEmpty()) return;
+    el.setAttribute("rotation", { x: 90, y: 0, z: 0 });
+    el.object3D.updateWorldMatrix(true, true);
+    const box = anchorLocalBox(el, activeAnchorEl);
+    if (!box) return;
     const size = box.getSize(new THREE.Vector3());
     const ctr = box.getCenter(new THREE.Vector3());
-    // 平躺后模型 X 与进深 Z 落在书页平面；按书页宽度归一化，避免不同模型尺寸差异。
-    const planar = Math.max(size.x, size.z) || 1;
-    const s = ANCHOR_FOOTPRINT / planar;
-    // GLB 原本是 Y-up；在书页锚点里绕 X 转 90°，让场景平放在书页平面上，形成俯视 AR。
+    const footprint = Math.max(size.x, size.y) || 1;
+    const s = ANCHOR_FOOTPRINT / footprint;
     el.setAttribute("scale", { x: s, y: s, z: s });
-    el.setAttribute("rotation", { x: 90, y: 0, z: 0 });
-    el.setAttribute("position", { x: -ctr.x * s, y: ctr.z * s, z: 0.02 - ctr.y * s });
+    el.setAttribute("position", { x: -ctr.x * s, y: -ctr.y * s, z: 0.05 });
     el.setAttribute("visible", "true");
     applyPivot();
   }
