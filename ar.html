@@ -348,71 +348,47 @@
     $("playLabel").textContent = playing ? T.pause : T.play;
   }
 
-  // ---------- 模型：直接跟随 MindAR 书页锚点，不做屏幕固定或平滑滞后 ----------
-  let activeAnchorEl = null, pivot = null;
+  // ---------- 模型：直接挂到 MindAR 识别锚点；只按模型自身包围盒归一化 ----------
+  let activeAnchorEl = null;
   let currentModel = null, shownPage = 0;
-  let zoom = 1;
-  const ZOOM_MIN = 0.45, ZOOM_MAX = 3.0;
-  const ANCHOR_FOOTPRINT = 0.62;
+  const AR_TARGET_SIZE = 0.45;
 
-  function applyPivot() {
-    if (!pivot) return;
-    pivot.setAttribute("scale", { x: zoom, y: zoom, z: zoom });
-  }
-
-  function anchorLocalBox(el, parentEl) {
-    const obj = el.getObject3D("mesh");
-    if (!obj || !parentEl) return null;
-    sceneEl.object3D.updateMatrixWorld(true);
-    const inv = new THREE.Matrix4().copy(parentEl.object3D.matrixWorld).invert();
+  function modelLocalBox(obj) {
+    obj.updateWorldMatrix(true, false);
     const worldBox = new THREE.Box3().setFromObject(obj);
-    if (worldBox.isEmpty()) return null;
+    if (worldBox.isEmpty()) return worldBox;
+    const inv = new THREE.Matrix4().copy(obj.matrixWorld).invert();
     return worldBox.applyMatrix4(inv);
   }
 
-  function fitAnchorModel(el) {
+  function normalizeModel(el) {
     const obj = el.getObject3D("mesh");
-    if (!obj || !activeAnchorEl) return;
-    // 先只施加平躺朝向，包围盒直接换算到锚点局部坐标，避免手动换算坐标轴导致偏移。
-    el.setAttribute("scale", "1 1 1");
-    el.setAttribute("position", "0 0 0");
-    el.setAttribute("rotation", { x: 90, y: 0, z: 0 });
-    el.object3D.updateWorldMatrix(true, true);
-    const box = anchorLocalBox(el, activeAnchorEl);
-    if (!box) return;
+    if (!obj) return;
+    const box = modelLocalBox(obj);
+    if (box.isEmpty()) return;
     const size = box.getSize(new THREE.Vector3());
     const ctr = box.getCenter(new THREE.Vector3());
-    const footprint = Math.max(size.x, size.y) || 1;
-    const s = ANCHOR_FOOTPRINT / footprint;
+    const s = AR_TARGET_SIZE / Math.max(size.x, size.y, size.z, 1e-6);
     el.setAttribute("scale", { x: s, y: s, z: s });
-    el.setAttribute("position", { x: -ctr.x * s, y: -ctr.y * s, z: 0.05 });
-    el.setAttribute("visible", "true");
-    applyPivot();
+    el.setAttribute("position", { x: -ctr.x * s, y: -ctr.y * s, z: 0.05 - ctr.z * s });
   }
 
   function buildModel(pageNo, anchorIndex) {
     const p = CONFIG.pages[pageNo - 1];
     if (!p) return;
     activeAnchorEl = $("anchor" + anchorIndex);
-    pivot = document.createElement("a-entity");
-    pivot.setAttribute("id", "arModelPivot");
-    activeAnchorEl.appendChild(pivot);
-    if (currentModel) {
-      const oldPivot = currentModel.parentNode;
-      if (oldPivot && oldPivot.parentNode) oldPivot.parentNode.removeChild(oldPivot);
-      currentModel = null;
-    }
+    if (currentModel && currentModel.parentNode) currentModel.parentNode.removeChild(currentModel);
     const m = document.createElement("a-gltf-model");
     m.setAttribute("src", p.model);
     m.addEventListener("model-error", () => { setModelLoading(false); $("hint").textContent = "⚠️ " + T.tipMissing.replace("{n}", pageNo); });
     m.addEventListener("model-loaded", () => {
       setModelLoading(false);
       showBadge(pageNo);
-      fitAnchorModel(m);
+      normalizeModel(m);
       startAnim(m);
-      [400, 1200, 2400].forEach(t => setTimeout(() => { if (currentModel === m) fitAnchorModel(m); }, t));
+      setTimeout(() => normalizeModel(m), 600);
     });
-    pivot.appendChild(m);
+    activeAnchorEl.appendChild(m);
     currentModel = m;
   }
 
@@ -426,13 +402,7 @@
     mixers.push(mixer);
   }
 
-  let hideTimer = 0, wasHidden = true;
-
-  // 每次重新识别都把缩放打回初始状态；模型本身保持直立
-  function resetView() {
-    zoom = 1;
-    applyPivot();
-  }
+  let hideTimer = 0;
 
   // ---------- 识别 ----------
   function onFound(ai) {
@@ -444,14 +414,9 @@
     setViewfinder(false);          // 模型出来了，收掉四角框 + 黄线
     $("controls").classList.remove("off");
 
-    const fresh = (pageNo !== shownPage) || wasHidden;   // 之前被收起 / 换了页 → 重置
-    if (fresh) resetView();
-    wasHidden = false;
-
     if (pageNo === shownPage && currentModel) {   // 同一页再次识别：直接显示，不重建
       activePage = pageNo;
       showBadge(pageNo);
-      fitAnchorModel(currentModel);
       return;
     }
     activePage = pageNo;
@@ -474,7 +439,6 @@
       setScanHint(true);
       setViewfinder(true);        // 模型收起 → 四角框 + 黄线回来
       $("controls").classList.add("off");
-      resetView();
     }, 500);
   }
 
@@ -483,7 +447,6 @@
     const sys = sceneEl && sceneEl.systems["mindar-image-system"];
     if (!sys || !sys.video || !sys.video.videoWidth) return;
     try { sys._resize(); } catch (e) {}
-    if (currentModel) setTimeout(() => fitAnchorModel(currentModel), 60);
   }
 
   // ---------- 动态注入 AR 场景（点开始后才请求相机） ----------
@@ -541,57 +504,6 @@
       requestAnimationFrame(animLoop);
     }
     requestAnimationFrame(animLoop);
-
-    setupGestures();
-  }
-
-  // ---------- 手势：双指捏合或滚轮缩放；模型不随拖拽旋转 ----------
-  function setupGestures() {
-    const stage = $("stage");
-    if (!stage || stage.dataset.gesture) return;
-    stage.dataset.gesture = "1";
-    const pts = new Map();
-    let pinchStart = 0, zoomStart = 1;
-
-    function spread() {
-      const a = [...pts.values()];
-      if (a.length < 2) return 0;
-      return Math.hypot(a[0].x - a[1].x, a[0].y - a[1].y);
-    }
-
-    stage.addEventListener("pointerdown", e => {
-      if (!currentModel) return;
-      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (pts.size === 2) { pinchStart = spread(); zoomStart = zoom; }
-    });
-
-    stage.addEventListener("pointermove", e => {
-      if (!currentModel) return;
-      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
-      if (pts.size === 2) {
-        const d = spread();
-        if (pinchStart > 0 && d > 0) {
-          zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, zoomStart * (d / pinchStart)));
-          applyPivot();
-        }
-      }
-      e.preventDefault();
-    }, { passive: false });
-
-    function up(e) {
-      pts.delete(e.pointerId);
-      if (pts.size < 2) pinchStart = 0;
-    }
-    stage.addEventListener("pointerup", up);
-    stage.addEventListener("pointercancel", up);
-    stage.addEventListener("pointerleave", up);
-
-    stage.addEventListener("wheel", e => {
-      if (!currentModel) return;
-      e.preventDefault();
-      zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, zoom * (1 - Math.sign(e.deltaY) * 0.08)));
-      applyPivot();
-    }, { passive: false });
   }
 
   let arReadyFlag = false;
@@ -666,8 +578,7 @@
   };
   $("replayBtn").onclick = () => { if (activePage) playNarration(activePage); };
   $("resetBtn").onclick = () => {
-    resetView();
-    if (currentModel) fitAnchorModel(currentModel);
+    if (activePage) playNarration(activePage);
   };
   $("muteBtn").onclick = () => {
     muted = !muted; audio.muted = muted;
