@@ -338,32 +338,37 @@
     $("playLabel").textContent = playing ? T.pause : T.play;
   }
 
-  // ---------- 模型：固定在相机正前方（永远居中、完全不受追踪抖动影响） ----------
-  let displayRoot = null, pivot = null, currentModel = null, shownPage = 0;
-  // 手势状态：az 水平角、el 俯仰角、zoom 缩放倍数
-  let az = 0, elv = 45, zoom = 1, lastTouch = 0;
+  // ---------- 模型：跟随书页锚点，保持直立并保留捏合缩放 ----------
+  let followRoot = null, pivot = null, activeAnchorEl = null;
+  let currentModel = null, shownPage = 0;
+  let zoom = 1;
   const ZOOM_MIN = 0.45, ZOOM_MAX = 3.0;
+  const ANCHOR_MODEL_SCALE = 0.21;
 
   function applyPivot() {
     if (!pivot) return;
-    pivot.setAttribute("rotation", { x: elv, y: az, z: 0 });
     pivot.setAttribute("scale", { x: zoom, y: zoom, z: zoom });
   }
 
-  function ensureDisplay() {
-    if (displayRoot) return pivot;
-    const cam = sceneEl.querySelector("a-camera") || sceneEl.querySelector("[camera]");
-    displayRoot = document.createElement("a-entity");
-    displayRoot.setAttribute("position", "0 0 0");
-    cam.appendChild(displayRoot);
+  function ensureFollowRoot() {
+    if (followRoot) return pivot;
+    followRoot = document.createElement("a-entity");
+    sceneEl.appendChild(followRoot);
     pivot = document.createElement("a-entity");
-    pivot.setAttribute("id", "displayPivot");
-    displayRoot.appendChild(pivot);
-    applyPivot();
+    pivot.setAttribute("id", "arModelPivot");
+    followRoot.appendChild(pivot);
     return pivot;
   }
 
-  // 在父物体局部坐标里量模型包围盒（不受相机/锚点世界变换影响）
+  function snapFollowToAnchor() {
+    if (!followRoot || !activeAnchorEl) return;
+    activeAnchorEl.object3D.updateWorldMatrix(true, false);
+    followRoot.object3D.position.setFromMatrixPosition(activeAnchorEl.object3D.matrixWorld);
+    followRoot.object3D.quaternion.setFromRotationMatrix(activeAnchorEl.object3D.matrixWorld);
+    followRoot.object3D.scale.setFromMatrixScale(activeAnchorEl.object3D.matrixWorld);
+  }
+
+  // 在锚点局部坐标里量模型包围盒（不受相机/跟随容器世界变换影响）
   function localBox(obj, parentWorld) {
     const inv = new THREE.Matrix4().copy(parentWorld).invert();
     const box = new THREE.Box3();
@@ -378,51 +383,40 @@
     return box;
   }
 
-  function fitToScreen(el) {
+  function fitAnchorModel(el) {
     const obj = el.getObject3D("mesh");
-    const cam = sceneEl.camera;
-    if (!obj || !cam || !pivot) return;
+    if (!obj || !activeAnchorEl || !pivot) return;
     el.setAttribute("scale", "1 1 1");
     el.setAttribute("position", "0 0 0");
-    const box = localBox(obj, el.parentNode.object3D.matrixWorld);
+    const box = localBox(obj, activeAnchorEl.object3D.matrixWorld);
     if (!box || box.isEmpty()) return;
-    const size = box.getSize(new THREE.Vector3());
     const ctr = box.getCenter(new THREE.Vector3());
-    // mindar 的相机 near 是以“目标图宽”为尺度的世界单位（实测 10），
-    // 太近会被近裁剪面切掉，所以摆放距离必须大于 near 的一定倍数
-    const D = Math.max((cam.near || 0.1) * 4, 0.8);
-    const tan = Math.tan((cam.fov || 45) * Math.PI / 360);
-    const viewH = 2 * D * tan;
-    const viewW = viewH * (cam.aspect || 0.5);
-    const s = Math.min(
-      0.86 * viewW / (size.x || 1),     // 宽度最多占 86% 屏宽
-      0.68 * viewH / (size.y || 1),     // 高度最多占 68% 屏高
-      1.10 * viewW / (size.z || 1)      // 进深也别戳出画面
-    );
+    const s = ANCHOR_MODEL_SCALE;
     el.setAttribute("scale", { x: s, y: s, z: s });
-    el.setAttribute("position", { x: -ctr.x * s, y: -ctr.y * s, z: -ctr.z * s });
+    el.setAttribute("position", { x: -ctr.x * s, y: -ctr.y * s, z: 0.1 - ctr.z * s });
     el.setAttribute("visible", "true");
-    pivot.setAttribute("position", { x: 0, y: 0, z: -D });   // 转台圆心 = 模型中心
     applyPivot();
   }
 
-  function buildModel(pageNo) {
+  function buildModel(pageNo, anchorIndex) {
     const p = CONFIG.pages[pageNo - 1];
     if (!p) return;
-    const root = ensureDisplay();
+    activeAnchorEl = $("anchor" + anchorIndex);
+    const root = ensureFollowRoot();
     if (currentModel) {
       if (currentModel.parentNode) currentModel.parentNode.removeChild(currentModel);
       currentModel = null;
     }
+    snapFollowToAnchor();
     const m = document.createElement("a-gltf-model");
     m.setAttribute("src", p.model);
     m.addEventListener("model-error", () => { setModelLoading(false); $("hint").textContent = "⚠️ " + T.tipMissing.replace("{n}", pageNo); });
     m.addEventListener("model-loaded", () => {
       setModelLoading(false);
       showBadge(pageNo);
-      fitToScreen(m);
+      fitAnchorModel(m);
       startAnim(m);
-      [400, 1200, 2400].forEach(t => setTimeout(() => { if (currentModel === m) fitToScreen(m); }, t));
+      [400, 1200, 2400].forEach(t => setTimeout(() => { if (currentModel === m) fitAnchorModel(m); }, t));
     });
     root.appendChild(m);
     currentModel = m;
@@ -439,15 +433,16 @@
   }
 
   let hideTimer = 0, wasHidden = true;
-  function showDisplay(on) {
-    if (!displayRoot) return;
-    displayRoot.setAttribute("visible", on ? "true" : "false");
+
+  function showFollow(on) {
+    if (!followRoot) return;
+    followRoot.setAttribute("visible", on ? "true" : "false");
     if (!on) wasHidden = true;
   }
 
-  // 每次重新识别都把视角和缩放打回初始状态
+  // 每次重新识别都把缩放打回初始状态；模型本身保持直立
   function resetView() {
-    az = 0; elv = 45; zoom = 1;
+    zoom = 1;
     applyPivot();
   }
 
@@ -456,7 +451,8 @@
     const pageNo = CONFIG.targetMap[ai];
     if (!pageNo) return;
     clearTimeout(hideTimer);
-    if (displayRoot) displayRoot.setAttribute("visible", "true");
+    activeAnchorEl = $("anchor" + ai);
+    showFollow(true);
     setScanHint(false);
     setViewfinder(false);          // 模型出来了，收掉四角框 + 黄线
     $("controls").classList.remove("off");
@@ -468,26 +464,27 @@
     if (pageNo === shownPage && currentModel) {   // 同一页再次识别：直接显示，不重建
       activePage = pageNo;
       showBadge(pageNo);
-      fitToScreen(currentModel);
+      fitAnchorModel(currentModel);
       return;
     }
     activePage = pageNo;
     shownPage = pageNo;
     playNarration(pageNo);          // 先出声，再加载模型
     setModelLoading(true);
-    buildModel(pageNo);
+    buildModel(pageNo, ai);
   }
   function onLost(ai) {
     const pageNo = CONFIG.targetMap[ai];
     if (!pageNo || activePage !== pageNo) return;
     activePage = null;
+    activeAnchorEl = null;
     audio.pause(); audio.currentTime = 0;
     showBadge(null); setModelLoading(false);
     // 书页离开镜头 0.5 秒后收起模型（短暂丢帧不会闪）
     clearTimeout(hideTimer);
     hideTimer = setTimeout(() => {
       if (activePage) return;
-      showDisplay(false);
+      showFollow(false);
       setScanHint(true);
       setViewfinder(true);        // 模型收起 → 四角框 + 黄线回来
       $("controls").classList.add("off");
@@ -500,7 +497,7 @@
     const sys = sceneEl && sceneEl.systems["mindar-image-system"];
     if (!sys || !sys.video || !sys.video.videoWidth) return;
     try { sys._resize(); } catch (e) {}
-    if (currentModel) setTimeout(() => fitToScreen(currentModel), 60);
+    if (currentModel) setTimeout(() => fitAnchorModel(currentModel), 60);
   }
 
   // ---------- 动态注入 AR 场景（点开始后才请求相机） ----------
@@ -549,15 +546,19 @@
     sceneEl.addEventListener("arError", showError);
 
     // 动画驱动：用 rAF 而不是 a-scene 的 tick 事件（tick 在部分机型上不触发）
+    const followPos = new THREE.Vector3(), followQuat = new THREE.Quaternion(), followScale = new THREE.Vector3();
     let lastTick = performance.now();
     function animLoop(now) {
       const dt = Math.min((now - lastTick) / 1000, 0.12);
       lastTick = now;
       for (let i = 0; i < mixers.length; i++) mixers[i].update(dt);
-      // 闲置 5 秒后缓慢自转，一碰就停
-      if (pivot && currentModel && (now - lastTouch) > 5000) {
-        az += 12 * dt;            // 12°/秒
-        applyPivot();
+      if (activeAnchorEl && followRoot) {
+        activeAnchorEl.object3D.updateWorldMatrix(true, false);
+        activeAnchorEl.object3D.matrixWorld.decompose(followPos, followQuat, followScale);
+        const f = followRoot.object3D;
+        f.position.lerp(followPos, 0.22);
+        f.quaternion.slerp(followQuat, 0.22);
+        f.scale.lerp(followScale, 0.22);
       }
       requestAnimationFrame(animLoop);
     }
@@ -566,7 +567,7 @@
     setupGestures();
   }
 
-  // ---------- 手势：单指拖 = 绕模型环绕，双指捏合 = 缩放，滚轮 = 缩放 ----------
+  // ---------- 手势：双指捏合或滚轮缩放；模型不随拖拽旋转 ----------
   function setupGestures() {
     const stage = $("stage");
     if (!stage || stage.dataset.gesture) return;
@@ -581,50 +582,37 @@
     }
 
     stage.addEventListener("pointerdown", e => {
-      if (!pivot) return;
+      if (!currentModel) return;
       pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
       if (pts.size === 2) { pinchStart = spread(); zoomStart = zoom; }
-      lastTouch = performance.now();
     });
 
     stage.addEventListener("pointermove", e => {
-      if (!pivot) return;
-      const prev = pts.get(e.pointerId);
-      if (!prev) return;
-      const cur = { x: e.clientX, y: e.clientY };
-      if (pts.size === 1) {
-        az += (cur.x - prev.x) * 0.32;      // 手指往右划 → 模型往右转
-        elv -= (cur.y - prev.y) * 0.22;     // 手指往上划 → 俯视看顶部
-        elv = Math.max(-10, Math.min(85, elv));
-        pts.set(e.pointerId, cur);
-        applyPivot();
-      } else {
-        pts.set(e.pointerId, cur);
+      if (!currentModel) return;
+      pts.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (pts.size === 2) {
         const d = spread();
         if (pinchStart > 0 && d > 0) {
           zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, zoomStart * (d / pinchStart)));
           applyPivot();
         }
       }
-      lastTouch = performance.now();
       e.preventDefault();
     }, { passive: false });
 
     function up(e) {
       pts.delete(e.pointerId);
       if (pts.size < 2) pinchStart = 0;
-      lastTouch = performance.now();
     }
     stage.addEventListener("pointerup", up);
     stage.addEventListener("pointercancel", up);
     stage.addEventListener("pointerleave", up);
 
     stage.addEventListener("wheel", e => {
-      if (!pivot) return;
+      if (!currentModel) return;
       e.preventDefault();
       zoom = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, zoom * (1 - Math.sign(e.deltaY) * 0.08)));
       applyPivot();
-      lastTouch = performance.now();
     }, { passive: false });
   }
 
@@ -700,9 +688,8 @@
   };
   $("replayBtn").onclick = () => { if (activePage) playNarration(activePage); };
   $("resetBtn").onclick = () => {
-    az = 0; elv = 45; zoom = 1;
-    if (currentModel) fitToScreen(currentModel);
-    applyPivot();
+    resetView();
+    if (currentModel) fitAnchorModel(currentModel);
   };
   $("muteBtn").onclick = () => {
     muted = !muted; audio.muted = muted;
