@@ -81,7 +81,7 @@
 
   <audio id="narration" preload="auto" loop></audio>
 
-  <script src="config.js?v=47"></script>
+  <script src="config.js?v=48"></script>
   <script>
     const params = new URLSearchParams(location.search);
     const total = CONFIG.pages.length;
@@ -152,7 +152,7 @@
     const orbit = { tx: 0, ty: 0.4, tz: 0, dist: 3.5, min: 1.2, max: 14, az: 0, el: 18 };
     let camReady = false, userZoom = false;
     let baseDist = 3.5;            // 每页适配后的“原始镜头”距离
-    const HOME_EL = 18;            // 原始镜头俯角
+    const HOME_EL = 45;            // 原始镜头俯角
     let returning = false;         // 是否正在回到原始镜头
 
     const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
