@@ -208,7 +208,7 @@
 <div id="dbg"></div>
 <audio id="narration" preload="auto" loop></audio>
 
-<script src="config.js?v=47"></script>
+<script src="config.js?v=48"></script>
 <script>
   const $ = (id) => document.getElementById(id);
   const params = new URLSearchParams(location.search);
@@ -331,6 +331,16 @@
       fetch(u, { cache: "force-cache" }).catch(() => {}).finally(() => setTimeout(next, 120));
     })();
   }
+  // 相机就绪后分批把 GLB 抓进浏览器缓存，减少扫到页面后的模型等待；不阻塞识别。
+  function prefetchModels() {
+    const list = CONFIG.pages.map(p => p.model).filter(Boolean);
+    let i = 0;
+    (function next() {
+      if (i >= list.length || document.hidden) return;
+      fetch(list[i++], { cache: "force-cache", priority: "low" }).catch(() => {}).finally(() => setTimeout(next, 450));
+    })();
+  }
+
   function updatePlayUI() {
     const playing = !audio.paused && !audio.ended;
     document.querySelector(".i-pause").style.display = playing ? "" : "none";
@@ -338,41 +348,22 @@
     $("playLabel").textContent = playing ? T.pause : T.play;
   }
 
-  // ---------- 模型：跟随书页锚点，保持直立并保留捏合缩放 ----------
-  let followRoot = null, pivot = null, activeAnchorEl = null;
+  // ---------- 模型：直接跟随 MindAR 书页锚点，不做屏幕固定或平滑滞后 ----------
+  let activeAnchorEl = null, pivot = null;
   let currentModel = null, shownPage = 0;
   let zoom = 1;
   const ZOOM_MIN = 0.45, ZOOM_MAX = 3.0;
-  const ANCHOR_MODEL_SCALE = 0.21;
+  const ANCHOR_FOOTPRINT = 0.62;
 
   function applyPivot() {
     if (!pivot) return;
     pivot.setAttribute("scale", { x: zoom, y: zoom, z: zoom });
   }
 
-  function ensureFollowRoot() {
-    if (followRoot) return pivot;
-    followRoot = document.createElement("a-entity");
-    sceneEl.appendChild(followRoot);
-    pivot = document.createElement("a-entity");
-    pivot.setAttribute("id", "arModelPivot");
-    followRoot.appendChild(pivot);
-    return pivot;
-  }
-
-  function snapFollowToAnchor() {
-    if (!followRoot || !activeAnchorEl) return;
-    activeAnchorEl.object3D.updateWorldMatrix(true, false);
-    followRoot.object3D.position.setFromMatrixPosition(activeAnchorEl.object3D.matrixWorld);
-    followRoot.object3D.quaternion.setFromRotationMatrix(activeAnchorEl.object3D.matrixWorld);
-    followRoot.object3D.scale.setFromMatrixScale(activeAnchorEl.object3D.matrixWorld);
-  }
-
-  // 在锚点局部坐标里量模型包围盒（不受相机/跟随容器世界变换影响）
-  function localBox(obj, parentWorld) {
-    const inv = new THREE.Matrix4().copy(parentWorld).invert();
-    const box = new THREE.Box3();
+  function modelLocalBox(obj) {
     obj.updateWorldMatrix(true, true);
+    const inv = new THREE.Matrix4().copy(obj.matrixWorld).invert();
+    const box = new THREE.Box3();
     obj.traverse(o => {
       if (!o.isMesh || !o.geometry) return;
       if (!o.geometry.boundingBox) o.geometry.computeBoundingBox();
@@ -385,15 +376,20 @@
 
   function fitAnchorModel(el) {
     const obj = el.getObject3D("mesh");
-    if (!obj || !activeAnchorEl || !pivot) return;
+    if (!obj || !activeAnchorEl) return;
     el.setAttribute("scale", "1 1 1");
     el.setAttribute("position", "0 0 0");
-    const box = localBox(obj, activeAnchorEl.object3D.matrixWorld);
+    const box = modelLocalBox(obj);
     if (!box || box.isEmpty()) return;
+    const size = box.getSize(new THREE.Vector3());
     const ctr = box.getCenter(new THREE.Vector3());
-    const s = ANCHOR_MODEL_SCALE;
+    // 平躺后模型 X 与进深 Z 落在书页平面；按书页宽度归一化，避免不同模型尺寸差异。
+    const planar = Math.max(size.x, size.z) || 1;
+    const s = ANCHOR_FOOTPRINT / planar;
+    // GLB 原本是 Y-up；在书页锚点里绕 X 转 90°，让场景平放在书页平面上，形成俯视 AR。
     el.setAttribute("scale", { x: s, y: s, z: s });
-    el.setAttribute("position", { x: -ctr.x * s, y: -ctr.y * s, z: 0.1 - ctr.z * s });
+    el.setAttribute("rotation", { x: 90, y: 0, z: 0 });
+    el.setAttribute("position", { x: -ctr.x * s, y: ctr.z * s, z: 0.02 - ctr.y * s });
     el.setAttribute("visible", "true");
     applyPivot();
   }
@@ -402,12 +398,14 @@
     const p = CONFIG.pages[pageNo - 1];
     if (!p) return;
     activeAnchorEl = $("anchor" + anchorIndex);
-    const root = ensureFollowRoot();
+    pivot = document.createElement("a-entity");
+    pivot.setAttribute("id", "arModelPivot");
+    activeAnchorEl.appendChild(pivot);
     if (currentModel) {
-      if (currentModel.parentNode) currentModel.parentNode.removeChild(currentModel);
+      const oldPivot = currentModel.parentNode;
+      if (oldPivot && oldPivot.parentNode) oldPivot.parentNode.removeChild(oldPivot);
       currentModel = null;
     }
-    snapFollowToAnchor();
     const m = document.createElement("a-gltf-model");
     m.setAttribute("src", p.model);
     m.addEventListener("model-error", () => { setModelLoading(false); $("hint").textContent = "⚠️ " + T.tipMissing.replace("{n}", pageNo); });
@@ -418,7 +416,7 @@
       startAnim(m);
       [400, 1200, 2400].forEach(t => setTimeout(() => { if (currentModel === m) fitAnchorModel(m); }, t));
     });
-    root.appendChild(m);
+    pivot.appendChild(m);
     currentModel = m;
   }
 
@@ -434,12 +432,6 @@
 
   let hideTimer = 0, wasHidden = true;
 
-  function showFollow(on) {
-    if (!followRoot) return;
-    followRoot.setAttribute("visible", on ? "true" : "false");
-    if (!on) wasHidden = true;
-  }
-
   // 每次重新识别都把缩放打回初始状态；模型本身保持直立
   function resetView() {
     zoom = 1;
@@ -452,7 +444,6 @@
     if (!pageNo) return;
     clearTimeout(hideTimer);
     activeAnchorEl = $("anchor" + ai);
-    showFollow(true);
     setScanHint(false);
     setViewfinder(false);          // 模型出来了，收掉四角框 + 黄线
     $("controls").classList.remove("off");
@@ -484,7 +475,6 @@
     clearTimeout(hideTimer);
     hideTimer = setTimeout(() => {
       if (activePage) return;
-      showFollow(false);
       setScanHint(true);
       setViewfinder(true);        // 模型收起 → 四角框 + 黄线回来
       $("controls").classList.add("off");
@@ -504,7 +494,7 @@
   function buildScene() {
     const stage = $("stage");
     sceneEl = document.createElement("a-scene");
-    sceneEl.setAttribute("mindar-image", "imageTargetSrc: ./assets/targets.mind?v=2; maxTrack: 1; uiLoading: no; uiScanning: no; uiError: no;");
+    sceneEl.setAttribute("mindar-image", "imageTargetSrc: ./assets/targets.mind?v=2; maxTrack: 1; uiLoading: no; uiScanning: no; uiError: no; filterMinCF: 0.01; filterBeta: 10000; warmupTolerance: 2; missTolerance: 4;");
     sceneEl.setAttribute("embedded", "");
     sceneEl.setAttribute("vr-mode-ui", "enabled: false");
     sceneEl.setAttribute("device-orientation-permission-ui", "enabled: false");
@@ -542,24 +532,16 @@
       setViewfinder(true);
       setScanHint(true);
       prefetchAudio();            // 相机一就绪就把旁白抓进缓存
+      setTimeout(prefetchModels, 1800);
     });
     sceneEl.addEventListener("arError", showError);
 
     // 动画驱动：用 rAF 而不是 a-scene 的 tick 事件（tick 在部分机型上不触发）
-    const followPos = new THREE.Vector3(), followQuat = new THREE.Quaternion(), followScale = new THREE.Vector3();
     let lastTick = performance.now();
     function animLoop(now) {
       const dt = Math.min((now - lastTick) / 1000, 0.12);
       lastTick = now;
       for (let i = 0; i < mixers.length; i++) mixers[i].update(dt);
-      if (activeAnchorEl && followRoot) {
-        activeAnchorEl.object3D.updateWorldMatrix(true, false);
-        activeAnchorEl.object3D.matrixWorld.decompose(followPos, followQuat, followScale);
-        const f = followRoot.object3D;
-        f.position.lerp(followPos, 0.22);
-        f.quaternion.slerp(followQuat, 0.22);
-        f.scale.lerp(followScale, 0.22);
-      }
       requestAnimationFrame(animLoop);
     }
     requestAnimationFrame(animLoop);
