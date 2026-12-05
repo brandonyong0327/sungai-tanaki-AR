@@ -370,10 +370,32 @@
     $("playLabel").textContent = playing ? T.pause : T.play;
   }
 
-  // ---------- 模型：直接挂到 MindAR 识别锚点；只按模型自身包围盒归一化 ----------
+  // ---------- 模型：挂到 MindAR 锚点，像 3D 书一样从书页上"立"起来 ----------
   let activeAnchorEl = null;
-  let currentModel = null, shownPage = 0;
-  const AR_TARGET_SIZE = 0.45;
+  let currentModel = null, currentPivot = null, shownPage = 0;
+  const modelCache = {};               // pageNo -> { pivot, model }  每页只建一次，切页不重载
+
+  const AR_TARGET_SIZE = 0.8;          // 模型占书页宽度的比例
+  const AR_MAX_HEIGHT  = 1.4;          // 立起来后高度上限（页宽 = 1 个单位）
+  const Z_LIFT = 0.003;                // 贴页时抬一点点，避免和纸面 z-fighting
+  let uprightMode = true;              // true=立在页面上（3D 书）；false=平躺在页面上
+  let yawDeg = 0;                      // 绕页面法线转（单指拖动 / 调试按钮）
+
+  // 姿态存本地：调好一次，刷新和换页都不用重来
+  function loadPose() {
+    try {
+      const s = JSON.parse(localStorage.getItem("st_ar_pose") || "{}");
+      if (typeof s.upright === "boolean") uprightMode = s.upright;
+      if (isFinite(s.yaw)) yawDeg = s.yaw;
+      if (isFinite(s.sc) && s.sc > 0) tune.sc = s.sc;
+    } catch (e) {}
+  }
+  function savePose() {
+    try {
+      localStorage.setItem("st_ar_pose", JSON.stringify({ upright: uprightMode, yaw: yawDeg, sc: tune.sc }));
+    } catch (e) {}
+  }
+  loadPose();
 
   function modelLocalBox(obj) {
     obj.updateWorldMatrix(true, false);
@@ -383,20 +405,44 @@
     return worldBox.applyMatrix4(inv);
   }
 
+  // 摆位核心：直立时底面贴在书页上；平躺时当作"从上往下看"的地图
   function normalizeModel(el) {
+    if (!el) return;
     const obj = el.getObject3D("mesh");
     if (!obj) return;
     const box = modelLocalBox(obj);
     if (box.isEmpty()) return;
     const size = box.getSize(new THREE.Vector3());
-    const ctr = box.getCenter(new THREE.Vector3());
-    const s = (AR_TARGET_SIZE / Math.max(size.x, size.y, size.z, 1e-6)) * tune.sc;
+    const ctr  = box.getCenter(new THREE.Vector3());
+
+    let s;
+    if (uprightMode) {
+      // 先按"占地面积"贴满页宽，再压一下高度，避免个别模型高得像柱子
+      s = (AR_TARGET_SIZE * tune.sc) / Math.max(size.x, size.z, 1e-6);
+      if (size.y * s > AR_MAX_HEIGHT) s = AR_MAX_HEIGHT / Math.max(size.y, 1e-6);
+    } else {
+      s = (AR_TARGET_SIZE * tune.sc) / Math.max(size.x, size.y, size.z, 1e-6);
+    }
     el.setAttribute("scale", { x: s, y: s, z: s });
-    el.setAttribute("position", {
-      x: -ctr.x * s + tune.px,
-      y: -ctr.y * s + tune.py,
-      z: 0.05 - ctr.z * s + tune.pz
-    });
+
+    if (uprightMode) {
+      // 绕 X 轴 +90°：模型自身 +Y（上）→ 锚点 +Z（垂直离开书页朝向观察者）
+      // 于是底面就是书页平面，看起来像从页面里长出来
+      el.setAttribute("rotation", { x: 90, y: 0, z: 0 });
+      el.setAttribute("position", {
+        x: -ctr.x * s + tune.px,
+        y:  ctr.z * s + tune.py,
+        z: -box.min.y * s + Z_LIFT + tune.pz
+      });
+    } else {
+      el.setAttribute("rotation", { x: 0, y: 0, z: 0 });
+      el.setAttribute("position", {
+        x: -ctr.x * s + tune.px,
+        y: -ctr.y * s + tune.py,
+        z: Z_LIFT + tune.pz
+      });
+    }
+    if (currentPivot) currentPivot.setAttribute("rotation", { x: 0, y: 0, z: yawDeg });
   }
 
   // ---------- 调试坐标轴：锚点原点 + X/Y/Z 三根线 + 目标平面 ----------
@@ -475,9 +521,18 @@
 
   function buildModel(pageNo, anchorIndex) {
     const p = CONFIG.pages[pageNo - 1];
-    if (!p) return;
-    activeAnchorEl = $("anchor" + anchorIndex);
-    if (currentModel && currentModel.parentNode) currentModel.parentNode.removeChild(currentModel);
+    if (!p) return null;
+    const rec = modelCache[pageNo];
+    if (rec) {                             // 已建过：直接复用，不再重新下载模型
+      if (rec.pivot.parentNode !== activeAnchorEl) activeAnchorEl.appendChild(rec.pivot);
+      currentModel = rec.model; currentPivot = rec.pivot;
+      normalizeModel(rec.model);
+      return rec;
+    }
+
+    const pivot = document.createElement("a-entity");
+    pivot.setAttribute("id", "pivot" + pageNo);
+
     const m = document.createElement("a-gltf-model");
     m.setAttribute("src", p.model);
     m.addEventListener("model-error", () => { setModelLoading(false); $("hint").textContent = "⚠️ " + T.tipMissing.replace("{n}", pageNo); });
@@ -486,10 +541,22 @@
       showBadge(pageNo);
       normalizeModel(m);
       startAnim(m);
-      setTimeout(() => normalizeModel(m), 600);
+      setTimeout(() => normalizeModel(m), 400);
     });
-    activeAnchorEl.appendChild(m);
-    currentModel = m;
+
+    pivot.appendChild(m);
+    activeAnchorEl.appendChild(pivot);
+    modelCache[pageNo] = { pivot, model: m };
+    currentModel = m; currentPivot = pivot;
+    return modelCache[pageNo];
+  }
+
+  // 只显示当前页，其它页的模型隐藏（不销毁，下次秒出）
+  function hideModels(exceptPage) {
+    for (const k in modelCache) {
+      if (+k === exceptPage) continue;
+      modelCache[k].pivot.setAttribute("visible", false);
+    }
   }
 
   const clipIndex = (CONFIG.animClip === undefined) ? 0 : CONFIG.animClip;
@@ -517,6 +584,7 @@
     if (pageNo === shownPage && currentModel) {   // 同一页再次识别：直接显示，不重建
       activePage = pageNo;
       showBadge(pageNo);
+      if (currentPivot) currentPivot.setAttribute("visible", true);
       return;
     }
     activePage = pageNo;
@@ -524,6 +592,8 @@
     playNarration(pageNo);          // 先出声，再加载模型
     setModelLoading(true);
     buildModel(pageNo, ai);
+    hideModels(pageNo);
+    if (currentPivot) currentPivot.setAttribute("visible", true);
   }
   function onLost(ai) {
     const pageNo = CONFIG.targetMap[ai];
@@ -537,6 +607,7 @@
     clearTimeout(hideTimer);
     hideTimer = setTimeout(() => {
       if (activePage) return;
+      if (currentPivot) currentPivot.setAttribute("visible", false);
       setScanHint(true);
       setViewfinder(true);        // 模型收起 → 四角框 + 黄线回来
       $("controls").classList.add("off");
@@ -554,7 +625,7 @@
   function buildScene() {
     const stage = $("stage");
     sceneEl = document.createElement("a-scene");
-    sceneEl.setAttribute("mindar-image", "imageTargetSrc: ./assets/targets.mind?v=2; maxTrack: 1; uiLoading: no; uiScanning: no; uiError: no; filterMinCF: 0.01; filterBeta: 10000; warmupTolerance: 2; missTolerance: 4;");
+    sceneEl.setAttribute("mindar-image", "imageTargetSrc: ./assets/targets.mind?v=2; maxTrack: 1; uiLoading: no; uiScanning: no; uiError: no; filterMinCF: 0.02; filterBeta: 200; warmupTolerance: 2; missTolerance: 6;");
     sceneEl.setAttribute("embedded", "");
     sceneEl.setAttribute("vr-mode-ui", "enabled: false");
     sceneEl.setAttribute("device-orientation-permission-ui", "enabled: false");
@@ -740,6 +811,42 @@
   window.addEventListener("resize", () => setTimeout(refit, 200));
   document.addEventListener("visibilitychange", () => { if (document.hidden) audio.pause(); });
 
+  // ---------- 手势：单指左右拖动=绕页面法线旋转；双指捏合=缩放 ----------
+  let touchMode = 0, tStartX = 0, tStartYaw = 0, tStartDist = 1, tStartSc = 1;
+  const twoDist = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+  const isUI = (t) => t && t.closest && t.closest("#dbg, button, a, #topbar, #controls, .sheet, .hint, #bottomBar");
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+  document.addEventListener("touchstart", (e) => {
+    if (!currentPivot || isUI(e.target)) return;
+    if (e.touches.length === 2) {
+      touchMode = 2;
+      tStartDist = Math.max(twoDist(e.touches[0], e.touches[1]), 1);
+      tStartSc = tune.sc;
+    } else if (e.touches.length === 1) {
+      touchMode = 1;
+      tStartX = e.touches[0].clientX;
+      tStartYaw = yawDeg;
+    }
+  }, { passive: true });
+
+  document.addEventListener("touchmove", (e) => {
+    if (!currentPivot) return;
+    if (touchMode === 2 && e.touches.length === 2) {
+      const k = twoDist(e.touches[0], e.touches[1]) / tStartDist;
+      tune.sc = clamp(tStartSc * k, 0.25, 4);
+      normalizeModel(currentModel);
+    } else if (touchMode === 1 && e.touches.length === 1) {
+      yawDeg = tStartYaw + (e.touches[0].clientX - tStartX) * 0.5;
+      currentPivot.setAttribute("rotation", { x: 0, y: 0, z: yawDeg });
+    }
+  }, { passive: true });
+
+  document.addEventListener("touchend", () => {
+    if (touchMode) savePose();
+    touchMode = 0;
+  }, { passive: true });
+
   // ---------- 调试面板 ----------
   const dbgEl = $("dbg");
   if (DEBUG_AXES) {
@@ -747,14 +854,14 @@
     dbgEl.innerHTML =
       '<div id="dbgTxt"></div>' +
       '<div class="dbg-btns">' +
-        '<button data-act="py+">Y ↑</button>' +
-        '<button data-act="pz+">Z +</button>' +
+        '<button data-act="mode">立/躺</button>' +
+        '<button data-act="yaw-">左转</button>' +
+        '<button data-act="yaw+">右转</button>' +
         '<button data-act="sc+">大</button>' +
-        '<button data-act="py-">Y ↓</button>' +
-        '<button data-act="pz-">Z −</button>' +
         '<button data-act="sc-">小</button>' +
-        '<button data-act="px-">X ←</button>' +
-        '<button data-act="px+">X →</button>' +
+        '<button data-act="py+">↑</button>' +
+        '<button data-act="py-">↓</button>' +
+        '<button data-act="pz+">离页面+</button>' +
         '<button data-act="reset">复位</button>' +
       '</div>';
 
@@ -764,7 +871,10 @@
       b.addEventListener("click", (e) => {
         e.stopPropagation();
         const a = b.dataset.act;
-        if (a === "py+") tune.py = +(tune.py + STEP).toFixed(3);
+        if (a === "mode") uprightMode = !uprightMode;
+        else if (a === "yaw+") yawDeg += 15;
+        else if (a === "yaw-") yawDeg -= 15;
+        else if (a === "py+") tune.py = +(tune.py + STEP).toFixed(3);
         else if (a === "py-") tune.py = +(tune.py - STEP).toFixed(3);
         else if (a === "pz+") tune.pz = +(tune.pz + STEP).toFixed(3);
         else if (a === "pz-") tune.pz = +(tune.pz - STEP).toFixed(3);
@@ -772,8 +882,9 @@
         else if (a === "px-") tune.px = +(tune.px - STEP).toFixed(3);
         else if (a === "sc+") tune.sc = +(tune.sc * 1.1).toFixed(3);
         else if (a === "sc-") tune.sc = +(tune.sc / 1.1).toFixed(3);
-        else if (a === "reset") { tune.px = 0; tune.py = 0; tune.pz = 0; tune.sc = 1; }
-        if (currentModel) normalizeModel(currentModel);
+        else if (a === "reset") { tune.px = 0; tune.py = 0; tune.pz = 0; tune.sc = 1; yawDeg = 0; uprightMode = true; }
+        normalizeModel(currentModel);
+        savePose();
       });
     });
 
@@ -816,7 +927,8 @@
         } catch (e) { out += "\nerr " + e.message; }
       }
       out += "\ntune px " + tune.px.toFixed(2) + " py " + tune.py.toFixed(2) +
-             " pz " + tune.pz.toFixed(2) + " sc " + tune.sc.toFixed(2);
+             " pz " + tune.pz.toFixed(2) + " sc " + tune.sc.toFixed(2) +
+             " | " + (uprightMode ? "直立" : "平躺") + " yaw " + yawDeg.toFixed(0);
       dbgTxt.textContent = out;
     }, 600);
   }
