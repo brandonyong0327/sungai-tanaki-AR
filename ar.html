@@ -235,7 +235,7 @@
 
   // ---------- 调试模式：?axes=1 显示书页锚点坐标轴 + 目标平面 ----------
   const DEBUG_AXES = params.get("axes") === "1" || params.get("debug") === "1";
-  const BUILD = "b10";            // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
+  const BUILD = "b11";            // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
   const AX_LEN = 0.5;              // 每根轴半长；MindAR 中目标平面宽度≈1
   const num = (k, d) => { const v = parseFloat(params.get(k)); return isNaN(v) ? d : v; };
   const tune = { px: num("px", 0), py: num("py", 0), pz: num("pz", 0), sc: num("sc", 1) };
@@ -535,7 +535,7 @@
     if (!p) return null;
     const rec = modelCache[pageNo];
     if (rec) {                             // 已建过：直接复用，不再重新下载模型
-      if (rec.pivot.parentNode !== activeAnchorEl) activeAnchorEl.appendChild(rec.pivot);
+      if (rec.pivot.parentNode !== modelHost()) modelHost().appendChild(rec.pivot);
       currentModel = rec.model; currentPivot = rec.pivot;
       normalizeModel(rec.model);
       return rec;
@@ -556,7 +556,7 @@
     });
 
     pivot.appendChild(m);
-    activeAnchorEl.appendChild(pivot);
+    modelHost().appendChild(pivot);
     modelCache[pageNo] = { pivot, model: m };
     currentModel = m; currentPivot = pivot;
     return modelCache[pageNo];
@@ -636,7 +636,7 @@
   function buildScene() {
     const stage = $("stage");
     sceneEl = document.createElement("a-scene");
-    sceneEl.setAttribute("mindar-image", "imageTargetSrc: ./assets/targets.mind?v=2; maxTrack: 1; uiLoading: no; uiScanning: no; uiError: no; filterMinCF: 0.001; filterBeta: 1000; warmupTolerance: 2; missTolerance: 6;");
+    sceneEl.setAttribute("mindar-image", "imageTargetSrc: ./assets/targets.mind?v=2; maxTrack: 1; uiLoading: no; uiScanning: no; uiError: no; filterMinCF: 0.01; filterBeta: 300; warmupTolerance: 2; missTolerance: 6;");
     sceneEl.setAttribute("embedded", "");
     sceneEl.setAttribute("vr-mode-ui", "enabled: false");
     sceneEl.setAttribute("device-orientation-permission-ui", "enabled: false");
@@ -650,12 +650,21 @@
     `;
     stage.appendChild(sceneEl);
 
+    // 模型不再挂在锚点下，而是挂在这个"显示根"上：它的位姿由我们自己算、自己写，
+    // 别人不会覆盖。锚点只负责提供原始追踪位姿作为输入。
+    visRootEl = document.createElement("a-entity");
+    visRootEl.setAttribute("id", "visRoot");
+    sceneEl.appendChild(visRootEl);
+    if (visRootEl.object3D) {
+      visRootEl.object3D.matrixAutoUpdate = false;
+      visRootEl.object3D.visible = false;
+    }
+
     for (let i = 0; i < 12; i++) {
       const el = $("anchor" + i);
       if (!el) continue;
       el.addEventListener("targetFound", () => onFound(i));
       el.addEventListener("targetLost", () => onLost(i));
-      installSmoother(el);
       if (DEBUG_AXES) el.appendChild(buildAxisHelper());
     }
 
@@ -703,6 +712,7 @@
       const dt = Math.min((now - lastTick) / 1000, 0.12);
       lastTick = now;
       for (let i = 0; i < mixers.length; i++) mixers[i].update(dt);
+      updateVisualPose();   // 用自己的循环写显示位姿：时序确定，不和 MindAR 抢对象
       // 自动旋转：绕页面法线慢慢转；手指在操作时让位给手势
       if (autoSpin && currentPivot && performance.now() > spinHoldUntil) {
         yawDeg = (yawDeg + dt * SPIN_DPS) % 360;
@@ -712,7 +722,7 @@
       requestAnimationFrame(animLoop);
     }
     requestAnimationFrame(animLoop);
-    // 位姿平滑已改为包住锚点的 updateMatrixWorld（见 installSmoother），这里不再重复处理
+    // 位姿平滑已迁到 visRoot 显示根（见 updateVisualPose），这里不再处理锚点
   }
 
   let arReadyFlag = false;
@@ -745,62 +755,85 @@
     pinEl.classList.add("on");
   }
 
-  // ---------- 位姿平滑：把追踪器的抖动压掉 ----------
-  // 关键坑：MindAR 在它自己的 rAF 里把原始位姿直接写进锚点矩阵，它和 three.js
-  // "计算世界矩阵"的先后顺序不稳定。上一版在 renderstart 里改矩阵，常被下一帧
-  // 的原值盖掉 / 根本没参与本帧渲染 —— 所以看起来"加了平滑却完全没用"。
-  // 现在直接包住锚点的 updateMatrixWorld：在 three 真正算世界矩阵的前一刻过滤，
-  // 无论谁先谁后都必然生效。
-  const SMOOTH_TAU = Math.max(num("smooth", params.get("still") === "1" ? 1.5 : 0.18), 0.02);
-  const SMOOTH_TAU_S = Math.max(SMOOTH_TAU * 3, 0.55); // 缩放单独放慢，压"忽大忽小"
+  // ---------- 位姿平滑（b11 重构） ----------
+  // 之前的教训：锚点矩阵是 MindAR 在自己的循环里直接写的，我们无论改矩阵还是挂
+  // updateMatrixWorld，都在和它抢同一个对象、同一个时序 —— 一旦顺序错位，渲染出来
+  // 的就是"平滑值 / 原始值"来回跳，反而更抖。
+  // 现在彻底分开：锚点只当输入，模型挂在 visRoot 上，位姿由这里的自适应滤波算出、
+  // 由我们自己写进 visRoot.matrix。没有任何第三方代码碰这个对象，时序不再有歧义。
+  const USE_VISROOT = params.get("legacy") !== "1";
+  const TAU_REST = Math.max(num("smooth", params.get("still") === "1" ? 1.2 : 0.26), 0.02); // 静止时的时间常数
+  const TAU_MOVE = Math.max(Math.min(TAU_REST * 0.25, 0.05), 0.02);                          // 快速移动时的时间常数
+  let visRootEl = null;
+
   const _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
   const _sp = new THREE.Vector3(), _sq = new THREE.Quaternion(), _ss = new THREE.Vector3();
   const _rawP = new THREE.Vector3(), _rawQ = new THREE.Quaternion();
-  let smoothReady = false, smoothObj = null, smoothLast = performance.now();
+  let poseReady = false, poseAnchor = null, poseLast = performance.now();
   let jitP = 0, jitR = 0;   // 原始位姿每帧变化量（EMA），诊断用
 
-  function runFilter(o3) {
+  function modelHost() { return (USE_VISROOT && visRootEl) ? visRootEl : activeAnchorEl; }
+
+  function writePose(o) {
+    o.matrix.compose(_sp, _sq, _ss);
+    o.matrixWorldNeedsUpdate = true;   // 必须置位，否则 three 跳过重算
+    if (!o.visible) o.visible = true;
+  }
+
+  function updateVisualPose() {
+    if (!USE_VISROOT || !visRootEl || !visRootEl.object3D) return;
+    const a = activeAnchorEl;
+    if (!a || !a.object3D) return;
+    const am = a.object3D.matrix;          // 锚点父级是场景根（单位变换），matrix 即世界位姿
+    if (!a.object3D.visible) return;       // 短暂丢失：保持上一姿态，不要闪
+    _p.setFromMatrixPosition(am);
+    _s.setFromMatrixScale(am);
+    if (!isFinite(_p.x) || !isFinite(_s.x) || _s.x < 1e-6) return;
+    _q.setFromRotationMatrix(am);
+
+    const o = visRootEl.object3D;
+    if (o.matrixAutoUpdate) o.matrixAutoUpdate = false;  // 防止 A-Frame 用 position/rotation 覆盖我们的矩阵
     const now = performance.now();
-    let dt = (now - smoothLast) / 1000;
-    smoothLast = now;
-    if (o3 !== smoothObj) { smoothReady = false; smoothObj = o3; }
-    const m = o3.matrix;
-    if (!o3.visible) { smoothReady = false; return; }
-    _p.setFromMatrixPosition(m);
-    _s.setFromMatrixScale(m);
-    if (!isFinite(_p.x) || !isFinite(_s.x) || _s.x < 1e-6) { smoothReady = false; return; }
-    _q.setFromRotationMatrix(m);
-    if (!smoothReady) {                       // 刚识别到：第一帧直接用原始位姿，不做拖拽
+    const dt = Math.min(Math.max((now - poseLast) / 1000, 1 / 240), 0.1);
+    poseLast = now;
+
+    if (!poseReady || poseAnchor !== a) {  // 新页 / 新出现：直接对齐，不做拖拽
       _sp.copy(_p); _sq.copy(_q); _ss.copy(_s);
       _rawP.copy(_p); _rawQ.copy(_q);
-      smoothReady = true;
+      poseReady = true; poseAnchor = a;
+      writePose(o);
       return;
     }
-    dt = Math.min(Math.max(dt, 1 / 120), 0.1);
-    const dp = _p.distanceTo(_rawP);
-    const dr = 2 * Math.acos(Math.min(1, Math.abs(_q.dot(_rawQ)))) * 57.2958;
-    jitP = jitP * 0.85 + dp * 0.15 * 1000;
-    jitR = jitR * 0.85 + dr * 0.15;
+
+    const unit = _s.x;                                    // 用锚点自身尺度归一，跟设备无关
+    const dp = _p.distanceTo(_sp) / unit;                 // 相对页宽
+    const wDeg = 2 * Math.acos(Math.min(1, Math.abs(_q.dot(_sq)))) * 57.2958;
+    jitP = jitP * 0.85 + (_p.distanceTo(_rawP) / unit) * 0.15 * 1000;
+    jitR = jitR * 0.85 + (2 * Math.acos(Math.min(1, Math.abs(_q.dot(_rawQ)))) * 57.2958) * 0.15;
     _rawP.copy(_p); _rawQ.copy(_q);
 
-    const k = 1 - Math.exp(-dt / SMOOTH_TAU);
-    const ks = 1 - Math.exp(-dt / SMOOTH_TAU_S);
+    // 大跳变（重新识别、手机被挪开再对准）：直接对齐，别让模型横扫过屏幕
+    if (dp > 0.35 || wDeg > 35) {
+      _sp.copy(_p); _sq.copy(_q); _ss.copy(_s);
+      writePose(o);
+      return;
+    }
+
+    // 死区：手不动时，亚像素级的抖动一律不跟随 —— 静止状态做到完全不动
+    if (dp < 0.0007 && wDeg < 0.25) return;
+
+    // 速度自适应：慢慢挪 → 重度平滑；真的在翻页/移动 → 快速跟上，不拖影
+    const fast = Math.min(1, Math.max(
+      dp / Math.max(dt, 1e-3) / 0.35,
+      wDeg / Math.max(dt, 1e-3) / 60
+    ));
+    const tau = TAU_REST + (TAU_MOVE - TAU_REST) * fast;
+    const k = 1 - Math.exp(-dt / tau);
+    const ks = 1 - Math.exp(-dt / Math.max(tau * 2.5, 0.3));   // 缩放最慢，压"忽大忽小"
     _sp.lerp(_p, k);
     _sq.slerp(_q, k);
     _ss.lerp(_s, ks);
-    m.compose(_sp, _sq, _ss);
-    o3.matrixWorldNeedsUpdate = true;         // 不置位的话 three 会跳过重算，等于没改
-  }
-
-  function installSmoother(el) {
-    const o3 = el && el.object3D;
-    if (!o3 || o3.__stFiltered) return;
-    o3.__stFiltered = true;
-    const orig = o3.updateMatrixWorld;
-    o3.updateMatrixWorld = function (force) {
-      try { runFilter(this); } catch (e) {}
-      return orig.call(this, force);
-    };
+    writePose(o);
   }
 
   // 相机迟迟不出画面时给出明确提示，而不是一直干等
@@ -1015,7 +1048,7 @@
              " pz " + tune.pz.toFixed(2) + " sc " + tune.sc.toFixed(2) +
              " | " + (uprightMode ? "直立" : "平躺") + " yaw " + yawDeg.toFixed(0) +
              " 自转 " + (autoSpin ? "on" : "off");
-      out += "\ntau " + SMOOTH_TAU.toFixed(2) + "  jit p " + jitP.toFixed(2) + " r " + jitR.toFixed(1) + "°";
+      out += "\ntau " + TAU_REST.toFixed(2) + "  jit p " + jitP.toFixed(2) + " r " + jitR.toFixed(1) + "°";
       dbgTxt.textContent = out;
     }, 600);
   }
