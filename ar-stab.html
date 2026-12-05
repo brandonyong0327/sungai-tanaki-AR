@@ -235,7 +235,7 @@
 
   // ---------- 调试模式：?axes=1 显示书页锚点坐标轴 + 目标平面 ----------
   const DEBUG_AXES = params.get("axes") === "1" || params.get("debug") === "1";
-  const BUILD = "s5";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
+  const BUILD = "s6";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
   const AX_LEN = 0.5;              // 每根轴半长；MindAR 中目标平面宽度≈1
   const num = (k, d) => { const v = parseFloat(params.get(k)); return isNaN(v) ? d : v; };
   const tune = { px: num("px", 0), py: num("py", 0), pz: num("pz", 0), sc: num("sc", 1) };
@@ -392,16 +392,15 @@
   const SPIN_DPS = 10;                 // 自转速度：度/秒
   let spinHoldUntil = 0;               // 手势操作后暂停自转的时间点
 
-  // 姿态存本地：调好一次，刷新和换页都不用重来
-  // v4：默认"立着、不自转、正对书页"，旧存档（会带着偏转角）不能覆盖
-  const POSE_KEY = "st_ar_pose_v4";
+  // 姿态存本地：只存"要不要立着/要不要自转/缩放"，偏转角(yaw)和俯仰(pitch)不再存档。
+  // 原因：存档里的偏转角会在每一页都生效，扫下一本时看着就像"模型往左歪"。
+  // v5：清掉旧存档的 yaw/pitch，保证每次打开都是正对书页。
+  const POSE_KEY = "st_ar_pose_v5";
   function loadPose() {
     try {
       const s = JSON.parse(localStorage.getItem(POSE_KEY) || "{}");
       if (typeof s.upright === "boolean") uprightMode = s.upright;
       if (typeof s.spin === "boolean") autoSpin = s.spin;
-      if (isFinite(s.yaw)) yawDeg = s.yaw;
-      if (isFinite(s.pitch)) pitchDeg = s.pitch;
       if (isFinite(s.sc) && s.sc > 0) tune.sc = s.sc;
     } catch (e) {}
     if (params.get("spin") === "0") autoSpin = false;
@@ -475,17 +474,75 @@
       });
     }
     if (currentPivot) {
-      // pivot 承担两件事：绕页面法线的旋转(yaw) + 上下看的俯仰(pitch)。
+      // pivot 承担三件事：yaw、上下看的 pitch、以及"视角补偿"（见 posePivot）
       // 俯仰是绕模型自身中心转，所以要同时补偿 pivot 位移，否则模型会像杠杆一样甩出书页。
       const th = pitchDeg * Math.PI / 180;
       const hC = Z_LIFT + (uprightMode ? (size.y * s) / 2 : 0);
-      currentPivot.setAttribute("rotation", { x: pitchDeg, y: 0, z: yawDeg });
       currentPivot.setAttribute("position", {
         x: 0,
         y: hC * Math.sin(th),
         z: hC * (1 - Math.cos(th))
       });
+      posePivot(0.016);
     }
+  }
+
+  // ---------- 视角补偿：让"立起来"的模型在屏幕上看着是正的 ----------
+  // 模型是沿书页法线立起来的；书页法线在斜看/镜头有侧倾时会在屏幕上投影成斜线，
+  // 于是每一页看起来都"往左歪"。这里把模型的直立方向往"镜头上方"拉一点，
+  // 最多 LEAN_FIX_MAX 度，并做平滑，越看越稳。
+  const LEAN_TAU = 0.25;
+  // ?level=0 关掉补偿；?level=25 自定义最大补偿角（度）
+  const leanFixOn = params.get("level") !== "0";
+  const LEAN_FIX_MAX = (function () {
+    const v = parseFloat(params.get("level"));
+    return isFinite(v) && v > 1 ? Math.min(v, 45) : 20;
+  })();
+  let leanFixDeg = 0;
+  const _aQ = new THREE.Quaternion(), _qBase = new THREE.Quaternion(), _qFix = new THREE.Quaternion();
+  const _camUp = new THREE.Vector3(), _mdUp = new THREE.Vector3(), _rotAxis = new THREE.Vector3();
+  const _aP = new THREE.Vector3(), _aS = new THREE.Vector3();
+  const _tiltP = new THREE.Vector3(), _tiltQ = new THREE.Vector3();
+  const _eulX = new THREE.Euler();
+
+  function posePivot(dt) {
+    const pv = currentPivot;
+    if (!pv || !pv.object3D) return;
+    const d = Math.PI / 180;
+    _qBase.setFromEuler(_eulX.set(pitchDeg * d, 0, yawDeg * d, "XYZ"));
+    const anchorObj = pv.object3D.parent;
+    const cam = sceneEl && sceneEl.camera;
+    if (!leanFixOn || !uprightMode || !anchorObj || !cam) {
+      leanFixDeg = 0;
+      pv.object3D.quaternion.copy(_qBase);
+      return;
+    }
+    anchorObj.updateWorldMatrix(true, false);
+    anchorObj.matrixWorld.decompose(_aP, _aQ, _aS);                // 必须 decompose：锚点矩阵带 ~874 倍缩放
+    // 屏幕上歪了多少度，就绕"视线方向"反着滚回来（限幅 + 平滑）
+    const tiltDeg = measureTilt(_qBase, cam) / d;
+    const targetDeg = Math.max(-LEAN_FIX_MAX, Math.min(LEAN_FIX_MAX, tiltDeg));
+    const step = 1 - Math.exp(-(dt > 0.001 ? dt : 0.016) / LEAN_TAU);
+    leanFixDeg += (targetDeg - leanFixDeg) * step;
+    _aQ.invert();
+    _rotAxis.set(0, 0, -1).applyQuaternion(_aQ).normalize();        // 视线方向 → 锚点局部
+    _qFix.setFromAxisAngle(_rotAxis, leanFixDeg * d).multiply(_qBase);
+    pv.object3D.quaternion.copy(_qFix);
+  }
+
+  // 模型直立轴在屏幕上相对"屏幕竖直"倾斜多少（弧度，正=往右歪）
+  function measureTilt(localQuat, cam) {
+    const pv = currentPivot;
+    if (!pv) return 0;
+    pv.object3D.parent.matrixWorld.decompose(_aP, _aQ, _aS);
+    _mdUp.set(0, 0, 1).applyQuaternion(localQuat).applyQuaternion(_aQ).normalize();
+    _tiltP.setFromMatrixPosition(pv.object3D.matrixWorld);
+    _tiltQ.copy(_tiltP).addScaledVector(_mdUp, 0.5);
+    _tiltP.project(cam); _tiltQ.project(cam);
+    const dx = (_tiltQ.x - _tiltP.x) * window.innerWidth / 2;
+    const dy = -(_tiltQ.y - _tiltP.y) * window.innerHeight / 2;
+    if (!isFinite(dx) || !isFinite(dy)) return 0;
+    return Math.atan2(dx, dy);
   }
 
   // ---------- 调试坐标轴：锚点原点 + X/Y/Z 三根线 + 目标平面 ----------
@@ -741,8 +798,8 @@
       // 自动旋转：绕页面法线慢慢转；手指在操作时让位给手势
       if (autoSpin && currentPivot && performance.now() > spinHoldUntil) {
         yawDeg = (yawDeg + dt * SPIN_DPS) % 360;
-        currentPivot.setAttribute("rotation", { x: pitchDeg, y: 0, z: yawDeg });
       }
+      posePivot(dt);   // yaw/pitch + 视角补偿，每帧一次（含自转）
       updatePin(now);
       hookRender();   // 渲染钩子可能因为渲染器重建而失效，这里低成本自检重挂
       if (DIAG && now - lastDiag > 400) { lastDiag = now; writeDiag(); }
@@ -847,9 +904,18 @@
     const mo = mdl && mdl.object3D;
     const wp = o ? [o.matrixWorld.elements[12], o.matrixWorld.elements[13], o.matrixWorld.elements[14]] : null;
     const mws = mo ? mo.getWorldScale(new THREE.Vector3()) : null;
+    // 屏幕上"模型直立轴"相对屏幕竖直线的倾角（度，正=往右歪）
+    function screenTilt(localQuat) {
+      if (!o || !currentPivot || !currentPivot.object3D) return null;
+      const cam = sceneEl && sceneEl.camera;
+      if (!cam) return null;
+      const v = measureTilt(localQuat || currentPivot.object3D.quaternion, cam);
+      return Number((v * 180 / Math.PI).toFixed(1));
+    }
     document.documentElement.dataset.diag = JSON.stringify({
       mode: STAB_MODE, hook: renderHooked, calls: hookCalls, sf: smoothFrames,
-      sc: Number(tune.sc.toFixed(3)), py: Number(tune.py.toFixed(3)), pz: Number(tune.pz.toFixed(3)), yaw: Number(yawDeg.toFixed(1)), pitch: Number(pitchDeg.toFixed(1)),
+      sc: Number(tune.sc.toFixed(3)), py: Number(tune.py.toFixed(3)), pz: Number(tune.pz.toFixed(3)), yaw: Number(yawDeg.toFixed(1)), pitch: Number(pitchDeg.toFixed(1)), lean: Number(leanFixDeg.toFixed(1)),
+      tiltNow: screenTilt(null), tiltRaw: screenTilt(_qBase),
       anchor: a ? a.id : null,
       vis: o ? o.visible : null,
       t: e ? [e[12], e[13], e[14]].map(v => Number(Number(v).toFixed(3))) : null,
