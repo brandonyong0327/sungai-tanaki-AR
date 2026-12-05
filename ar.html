@@ -699,6 +699,8 @@
       requestAnimationFrame(animLoop);
     }
     requestAnimationFrame(animLoop);
+    // 渲染前一刻再平滑一次：此时 MindAR 已写完本帧位姿，顺序最稳
+    sceneEl.addEventListener("renderstart", smoothAnchorPose);
   }
 
   let arReadyFlag = false;
@@ -729,6 +731,37 @@
     pinEl.style.top = (y * window.innerHeight) + "px";
     pinEl.textContent = off ? "→" : "A";
     pinEl.classList.add("on");
+  }
+
+  // ---------- 位姿平滑：把追踪器的抖动压掉 ----------
+  // MindAR 每帧把原始位姿直接写进锚点矩阵，模型贴在锚点上就跟着抖。
+  // 这里在渲染前把锚点矩阵做一次低通（位置/旋转/缩放分别插值），再交给渲染。
+  const SMOOTH_TAU = 0.14;                 // 时间常数，越大越稳、越迟
+  const _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
+  const _sp = new THREE.Vector3(), _sq = new THREE.Quaternion(), _ss = new THREE.Vector3();
+  let smoothReady = false, smoothAnchor = null, smoothLast = performance.now();
+
+  function smoothAnchorPose() {
+    const now = performance.now();
+    const dt = Math.min((now - smoothLast) / 1000, 0.1);
+    smoothLast = now;
+    const a = activeAnchorEl;
+    if (!a || !a.object3D) { smoothReady = false; smoothAnchor = null; return; }
+    if (a !== smoothAnchor) { smoothReady = false; smoothAnchor = a; }
+    const m = a.object3D.matrix;
+    _p.setFromMatrixPosition(m);
+    _s.setFromMatrixScale(m);
+    _q.setFromRotationMatrix(m);
+    if (!isFinite(_p.x) || !isFinite(_q.w)) return;
+    if (!smoothReady) {
+      _sp.copy(_p); _sq.copy(_q); _ss.copy(_s); smoothReady = true;
+    } else {
+      const k = 1 - Math.exp(-dt / SMOOTH_TAU);
+      _sp.lerp(_p, k);
+      _sq.slerp(_q, k);
+      _ss.lerp(_s, k);
+    }
+    m.compose(_sp, _sq, _ss);
   }
 
   // 相机迟迟不出画面时给出明确提示，而不是一直干等
