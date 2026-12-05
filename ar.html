@@ -380,19 +380,24 @@
   const Z_LIFT = 0.003;                // 贴页时抬一点点，避免和纸面 z-fighting
   let uprightMode = true;              // true=立在页面上（3D 书）；false=平躺在页面上
   let yawDeg = 0;                      // 绕页面法线转（单指拖动 / 调试按钮）
+  let autoSpin = true;                 // 自动旋转
+  const SPIN_DPS = 10;                 // 自转速度：度/秒
+  let spinHoldUntil = 0;               // 手势操作后暂停自转的时间点
 
   // 姿态存本地：调好一次，刷新和换页都不用重来
   function loadPose() {
     try {
       const s = JSON.parse(localStorage.getItem("st_ar_pose") || "{}");
       if (typeof s.upright === "boolean") uprightMode = s.upright;
+      if (typeof s.spin === "boolean") autoSpin = s.spin;
       if (isFinite(s.yaw)) yawDeg = s.yaw;
       if (isFinite(s.sc) && s.sc > 0) tune.sc = s.sc;
     } catch (e) {}
+    if (params.get("spin") === "0") autoSpin = false;
   }
   function savePose() {
     try {
-      localStorage.setItem("st_ar_pose", JSON.stringify({ upright: uprightMode, yaw: yawDeg, sc: tune.sc }));
+      localStorage.setItem("st_ar_pose", JSON.stringify({ upright: uprightMode, yaw: yawDeg, sc: tune.sc, spin: autoSpin }));
     } catch (e) {}
   }
   loadPose();
@@ -625,7 +630,7 @@
   function buildScene() {
     const stage = $("stage");
     sceneEl = document.createElement("a-scene");
-    sceneEl.setAttribute("mindar-image", "imageTargetSrc: ./assets/targets.mind?v=2; maxTrack: 1; uiLoading: no; uiScanning: no; uiError: no; filterMinCF: 0.02; filterBeta: 200; warmupTolerance: 2; missTolerance: 6;");
+    sceneEl.setAttribute("mindar-image", "imageTargetSrc: ./assets/targets.mind?v=2; maxTrack: 1; uiLoading: no; uiScanning: no; uiError: no; filterMinCF: 0.0005; filterBeta: 10; warmupTolerance: 2; missTolerance: 6;");
     sceneEl.setAttribute("embedded", "");
     sceneEl.setAttribute("vr-mode-ui", "enabled: false");
     sceneEl.setAttribute("device-orientation-permission-ui", "enabled: false");
@@ -685,6 +690,11 @@
       const dt = Math.min((now - lastTick) / 1000, 0.12);
       lastTick = now;
       for (let i = 0; i < mixers.length; i++) mixers[i].update(dt);
+      // 自动旋转：绕页面法线慢慢转；手指在操作时让位给手势
+      if (autoSpin && currentPivot && performance.now() > spinHoldUntil) {
+        yawDeg = (yawDeg + dt * SPIN_DPS) % 360;
+        currentPivot.setAttribute("rotation", { x: 0, y: 0, z: yawDeg });
+      }
       updatePin(now);
       requestAnimationFrame(animLoop);
     }
@@ -819,6 +829,7 @@
 
   document.addEventListener("touchstart", (e) => {
     if (!currentPivot || isUI(e.target)) return;
+    spinHoldUntil = performance.now() + 2500;
     if (e.touches.length === 2) {
       touchMode = 2;
       tStartDist = Math.max(twoDist(e.touches[0], e.touches[1]), 1);
@@ -843,7 +854,7 @@
   }, { passive: true });
 
   document.addEventListener("touchend", () => {
-    if (touchMode) savePose();
+    if (touchMode) { spinHoldUntil = performance.now() + 2500; savePose(); }
     touchMode = 0;
   }, { passive: true });
 
@@ -855,6 +866,7 @@
       '<div id="dbgTxt"></div>' +
       '<div class="dbg-btns">' +
         '<button data-act="mode">立/躺</button>' +
+        '<button data-act="spin">自转</button>' +
         '<button data-act="yaw-">左转</button>' +
         '<button data-act="yaw+">右转</button>' +
         '<button data-act="sc+">大</button>' +
@@ -872,6 +884,7 @@
         e.stopPropagation();
         const a = b.dataset.act;
         if (a === "mode") uprightMode = !uprightMode;
+        else if (a === "spin") autoSpin = !autoSpin;
         else if (a === "yaw+") yawDeg += 15;
         else if (a === "yaw-") yawDeg -= 15;
         else if (a === "py+") tune.py = +(tune.py + STEP).toFixed(3);
@@ -928,7 +941,8 @@
       }
       out += "\ntune px " + tune.px.toFixed(2) + " py " + tune.py.toFixed(2) +
              " pz " + tune.pz.toFixed(2) + " sc " + tune.sc.toFixed(2) +
-             " | " + (uprightMode ? "直立" : "平躺") + " yaw " + yawDeg.toFixed(0);
+             " | " + (uprightMode ? "直立" : "平躺") + " yaw " + yawDeg.toFixed(0) +
+             " 自转 " + (autoSpin ? "on" : "off");
       dbgTxt.textContent = out;
     }, 600);
   }
