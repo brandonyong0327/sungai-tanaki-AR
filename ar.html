@@ -113,8 +113,14 @@
         color:#2a1a05;border:0}
   .off{opacity:0;pointer-events:none}
 
-  #dbg{position:fixed;left:8px;top:130px;z-index:7;font:13px/1.5 ui-monospace,monospace;
-       background:rgba(0,0,0,.72);padding:6px 8px;border-radius:8px;display:none;white-space:pre}
+  #dbg{position:fixed;left:8px;top:130px;z-index:7;font:12px/1.45 ui-monospace,monospace;
+       background:rgba(0,0,0,.78);padding:8px 10px;border-radius:8px;display:none;white-space:pre;
+       max-width:calc(100vw - 16px)}
+  #dbg .k{color:#e9b548}
+  .dbg-btns{display:grid;grid-template-columns:repeat(3,auto);gap:6px;margin-top:8px;white-space:normal}
+  .dbg-btns button{min-width:52px;min-height:38px;border-radius:8px;border:1px solid rgba(233,181,72,.45);
+       background:rgba(233,181,72,.16);color:#f4ecdc;font:600 13px/1 ui-monospace,monospace;cursor:pointer}
+  .dbg-btns button:active{background:rgba(233,181,72,.42)}
 
   /* AR 画面区允许手势，别让浏览器拿去滚动 */
   #stage{touch-action:none}
@@ -212,6 +218,13 @@
 <script>
   const $ = (id) => document.getElementById(id);
   const params = new URLSearchParams(location.search);
+
+  // ---------- 调试模式：?axes=1 显示书页锚点坐标轴 + 目标平面 ----------
+  const DEBUG_AXES = params.get("axes") === "1" || params.get("debug") === "1";
+  const AX_LEN = 0.5;              // 每根轴半长；MindAR 中目标平面宽度≈1
+  const num = (k, d) => { const v = parseFloat(params.get(k)); return isNaN(v) ? d : v; };
+  const tune = { px: num("px", 0), py: num("py", 0), pz: num("pz", 0), sc: num("sc", 1) };
+
   let lang = params.get("lang") || localStorage.getItem("lang") || "en";
   if (!CONFIG.languages.some(l => l.code === lang)) lang = CONFIG.languages[0].code;
   let T = CONFIG.ui[lang] || CONFIG.ui.en;
@@ -368,9 +381,87 @@
     if (box.isEmpty()) return;
     const size = box.getSize(new THREE.Vector3());
     const ctr = box.getCenter(new THREE.Vector3());
-    const s = AR_TARGET_SIZE / Math.max(size.x, size.y, size.z, 1e-6);
+    const s = (AR_TARGET_SIZE / Math.max(size.x, size.y, size.z, 1e-6)) * tune.sc;
     el.setAttribute("scale", { x: s, y: s, z: s });
-    el.setAttribute("position", { x: -ctr.x * s, y: -ctr.y * s, z: 0.05 - ctr.z * s });
+    el.setAttribute("position", {
+      x: -ctr.x * s + tune.px,
+      y: -ctr.y * s + tune.py,
+      z: 0.05 - ctr.z * s + tune.pz
+    });
+  }
+
+  // ---------- 调试坐标轴：锚点原点 + X/Y/Z 三根线 + 目标平面 ----------
+  function buildAxisHelper() {
+    const L = AX_LEN, t = 0.008;
+    const g = document.createElement("a-entity");
+    g.setAttribute("class", "axisHelper");
+
+    const box = (pos, size, color) => {
+      const b = document.createElement("a-box");
+      b.setAttribute("position", pos);
+      b.setAttribute("width", size[0]);
+      b.setAttribute("height", size[1]);
+      b.setAttribute("depth", size[2]);
+      b.setAttribute("material", `shader: flat; color: ${color}; transparent: true; opacity: 0.96; depthTest: false; depthWrite: false`);
+      return b;
+    };
+
+    // 目标平面（半透明青色）：MindAR 认为书页所在的范围，宽度 1、高度按书页 3:4.27 比例
+    const plane = document.createElement("a-plane");
+    plane.setAttribute("width", 1);
+    plane.setAttribute("height", 1.421);
+    plane.setAttribute("material", "shader: flat; color: #00e5ff; opacity: 0.16; transparent: true; side: double");
+    g.appendChild(plane);
+
+    // 原点
+    const o = document.createElement("a-sphere");
+    o.setAttribute("radius", 0.014);
+    o.setAttribute("material", "shader: flat; color: #ffffff");
+    g.appendChild(o);
+
+    // X 红 / Y 绿 / Z 蓝
+    g.appendChild(box(`${L / 2} 0 0`, [L, t, t], "#ff2d55"));
+    g.appendChild(box(`${-L / 2} 0 0`, [L, t, t], "#ff2d55"));
+    g.appendChild(box(`0 ${L / 2} 0`, [t, L, t], "#39d353"));
+    g.appendChild(box(`0 ${-L / 2} 0`, [t, L, t], "#39d353"));
+    g.appendChild(box(`0 0 ${L / 2}`, [t, t, L], "#3b82f6"));
+    g.appendChild(box(`0 0 ${-L / 2}`, [t, t, L], "#3b82f6"));
+
+    // 轴端标记（不用文字，避免字体加载失败）：X 端小球、Y 端金色箭头、Z 端方块
+    const cap = (pos, r, color) => {
+      const s = document.createElement("a-sphere");
+      s.setAttribute("position", pos);
+      s.setAttribute("radius", r);
+      s.setAttribute("material", `shader: flat; color: ${color}; transparent: true; opacity: 0.96; depthTest: false; depthWrite: false`);
+      return s;
+    };
+    g.appendChild(cap(`${L + 0.02} 0 0`, 0.022, "#ff2d55"));
+    g.appendChild(cap(`${-L - 0.02} 0 0`, 0.022, "#ff2d55"));
+    g.appendChild(cap(`0 0 ${L + 0.02}`, 0.022, "#3b82f6"));
+    g.appendChild(cap(`0 0 ${-L - 0.02}`, 0.022, "#3b82f6"));
+
+    const arrow = document.createElement("a-cone");
+    arrow.setAttribute("position", `0 ${L + 0.03} 0`);
+    arrow.setAttribute("radius-bottom", 0.035);
+    arrow.setAttribute("radius-top", 0);
+    arrow.setAttribute("height", 0.07);
+    arrow.setAttribute("material", "shader: flat; color: #e9b548; transparent: true; opacity: 0.96; depthTest: false; depthWrite: false");
+    g.appendChild(arrow);
+
+    // 书页"上边/下边"标记：白条，用来判断页面朝向和纸张竖直范围
+    const edge = (y, w, h) => {
+      const b = document.createElement("a-box");
+      b.setAttribute("position", `0 ${y} 0.002`);
+      b.setAttribute("width", w);
+      b.setAttribute("height", h);
+      b.setAttribute("depth", 0.006);
+      b.setAttribute("material", "shader: flat; color: #ffffff");
+      return b;
+    };
+    g.appendChild(edge(0.7105, 0.22, 0.03));
+    g.appendChild(edge(-0.7105, 0.22, 0.012));
+
+    return g;
   }
 
   function buildModel(pageNo, anchorIndex) {
@@ -472,6 +563,7 @@
       if (!el) continue;
       el.addEventListener("targetFound", () => onFound(i));
       el.addEventListener("targetLost", () => onLost(i));
+      if (DEBUG_AXES) el.appendChild(buildAxisHelper());
     }
 
     // 显示层在第一次加载模型时创建（固定在相机正前方）
@@ -600,30 +692,61 @@
 
   // ---------- 调试面板 ----------
   const dbgEl = $("dbg");
-  if (params.get("debug") === "1") {
+  if (DEBUG_AXES) {
     dbgEl.style.display = "block";
+    dbgEl.innerHTML =
+      '<div id="dbgTxt"></div>' +
+      '<div class="dbg-btns">' +
+        '<button data-act="py+">Y ↑</button>' +
+        '<button data-act="pz+">Z +</button>' +
+        '<button data-act="sc+">大</button>' +
+        '<button data-act="py-">Y ↓</button>' +
+        '<button data-act="pz-">Z −</button>' +
+        '<button data-act="sc-">小</button>' +
+        '<button data-act="px-">X ←</button>' +
+        '<button data-act="px+">X →</button>' +
+        '<button data-act="reset">复位</button>' +
+      '</div>';
+
+    const dbgTxt = $("dbgTxt");
+    const STEP = 0.02;
+    dbgEl.querySelectorAll("button").forEach(b => {
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const a = b.dataset.act;
+        if (a === "py+") tune.py = +(tune.py + STEP).toFixed(3);
+        else if (a === "py-") tune.py = +(tune.py - STEP).toFixed(3);
+        else if (a === "pz+") tune.pz = +(tune.pz + STEP).toFixed(3);
+        else if (a === "pz-") tune.pz = +(tune.pz - STEP).toFixed(3);
+        else if (a === "px+") tune.px = +(tune.px + STEP).toFixed(3);
+        else if (a === "px-") tune.px = +(tune.px - STEP).toFixed(3);
+        else if (a === "sc+") tune.sc = +(tune.sc * 1.1).toFixed(3);
+        else if (a === "sc-") tune.sc = +(tune.sc / 1.1).toFixed(3);
+        else if (a === "reset") { tune.px = 0; tune.py = 0; tune.pz = 0; tune.sc = 1; }
+        if (currentModel) normalizeModel(currentModel);
+      });
+    });
+
     setInterval(() => {
       const sys = sceneEl && sceneEl.systems["mindar-image-system"];
       const v = sys && sys.video;
       let out = "found " + (activePage || "-") + "  video " + (v ? v.videoWidth + "x" + v.videoHeight : "-");
+      out += "\nax " + (DEBUG_AXES ? "on (X红 Y绿 Z蓝, 青=目标平面)" : "off");
       if (currentModel && sceneEl && sceneEl.camera) {
         try {
           const o = currentModel.object3D;
           const cam = sceneEl.camera;
-          out += "\ns " + o.scale.x.toFixed(4) + " pos " + o.position.x.toFixed(2) + "," +
-                 o.position.y.toFixed(2) + "," + o.position.z.toFixed(2);
-          const box = new THREE.Box3().setFromObject(o);
-          const size = box.getSize(new THREE.Vector3());
-          const ctr = box.getCenter(new THREE.Vector3());
+          out += "\ns " + o.scale.x.toFixed(4) + "  pos " +
+                 o.position.x.toFixed(2) + "," + o.position.y.toFixed(2) + "," + o.position.z.toFixed(2);
+          const ctr = new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3());
           const c = ctr.clone().project(cam);
-          out += "\nbb " + size.x.toFixed(3) + " " + size.y.toFixed(3) + " " + size.z.toFixed(3);
           out += "\nndc " + c.x.toFixed(2) + " " + c.y.toFixed(2) + " " + c.z.toFixed(2);
-          out += "\ncam fov " + cam.fov.toFixed(1) + " aspect " + cam.aspect.toFixed(2) +
-                 " near " + cam.near.toFixed(2);
         } catch (e) { out += "\nerr " + e.message; }
       }
-      dbgEl.textContent = out;
-    }, 700);
+      out += "\ntune px " + tune.px.toFixed(2) + " py " + tune.py.toFixed(2) +
+             " pz " + tune.pz.toFixed(2) + " sc " + tune.sc.toFixed(2);
+      dbgTxt.textContent = out;
+    }, 600);
   }
 
   applyStrings();
