@@ -235,7 +235,7 @@
 
   // ---------- 调试模式：?axes=1 显示书页锚点坐标轴 + 目标平面 ----------
   const DEBUG_AXES = params.get("axes") === "1" || params.get("debug") === "1";
-  const BUILD = "s2";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
+  const BUILD = "s3";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
   const AX_LEN = 0.5;              // 每根轴半长；MindAR 中目标平面宽度≈1
   const num = (k, d) => { const v = parseFloat(params.get(k)); return isNaN(v) ? d : v; };
   const tune = { px: num("px", 0), py: num("py", 0), pz: num("pz", 0), sc: num("sc", 1) };
@@ -417,15 +417,25 @@
   }
 
   // 摆位核心：直立时底面贴在书页上；平躺时当作"从上往下看"的地图
+  // 包围盒只算一次并缓存，手势拖动时只重算摆位（applyPose），保持 60fps
+  const poseCache = { el: null, size: null, ctr: null, minY: 0 };
   function normalizeModel(el) {
     if (!el) return;
     const obj = el.getObject3D("mesh");
     if (!obj) { logEv("norm-noobj"); return; }
     const box = modelLocalBox(obj);
     if (box.isEmpty()) { logEv("norm-empty"); return; }
-    const size = box.getSize(new THREE.Vector3());
-    const ctr  = box.getCenter(new THREE.Vector3());
-    logEv("norm" + [size.x, size.y, size.z].map(v => v.toFixed(2)).join("/"));
+    poseCache.el = el;
+    poseCache.size = box.getSize(new THREE.Vector3());
+    poseCache.ctr  = box.getCenter(new THREE.Vector3());
+    poseCache.minY = box.min.y;
+    logEv("norm" + [poseCache.size.x, poseCache.size.y, poseCache.size.z].map(v => v.toFixed(2)).join("/"));
+    applyPose();
+  }
+
+  function applyPose() {
+    const el = poseCache.el, size = poseCache.size, ctr = poseCache.ctr;
+    if (!el || !size) return;
 
     let s;
     if (uprightMode) {
@@ -444,7 +454,7 @@
       el.setAttribute("position", {
         x: -ctr.x * s + tune.px,
         y:  ctr.z * s + tune.py,
-        z: -box.min.y * s + Z_LIFT + tune.pz
+        z: -poseCache.minY * s + Z_LIFT + tune.pz
       });
     } else {
       el.setAttribute("rotation", { x: 0, y: 0, z: 0 });
@@ -818,6 +828,7 @@
     const mws = mo ? mo.getWorldScale(new THREE.Vector3()) : null;
     document.documentElement.dataset.diag = JSON.stringify({
       mode: STAB_MODE, hook: renderHooked, calls: hookCalls, sf: smoothFrames,
+      sc: Number(tune.sc.toFixed(3)), py: Number(tune.py.toFixed(3)), pz: Number(tune.pz.toFixed(3)), yaw: Number(yawDeg.toFixed(1)),
       anchor: a ? a.id : null,
       vis: o ? o.visible : null,
       t: e ? [e[12], e[13], e[14]].map(v => Number(Number(v).toFixed(3))) : null,
@@ -933,11 +944,38 @@
   window.addEventListener("resize", () => setTimeout(refit, 200));
   document.addEventListener("visibilitychange", () => { if (document.hidden) audio.pause(); });
 
-  // ---------- 手势：单指左右拖动=绕页面法线旋转；双指捏合=缩放 ----------
-  let touchMode = 0, tStartX = 0, tStartYaw = 0, tStartDist = 1, tStartSc = 1;
+  // ---------- 手势 ----------
+  // 手机：单指拖动 = 左右转 / 上下移动模型；双指捏合 = 缩放
+  // 电脑：鼠标拖动 = 同上；滚轮 = 缩放（方便在电脑上直接验收）
+  let touchMode = 0, tStartX = 0, tStartY = 0, tStartYaw = 0, tStartPy = 0, tStartDist = 1, tStartSc = 1;
+  let drag = null;
   const twoDist = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
-  const isUI = (t) => t && t.closest && t.closest("#dbg, button, a, #topbar, #controls, .sheet, .hint, #bottomBar");
+  const isUI = (t) => t && t.closest && t.closest("#dbg, button, a, #topbar, #controls, #bottomBar, .sheet, .hint");
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const PY_LIMIT = 0.9;      // 上下移动范围（页宽 = 1 个单位）
+  const SC_MIN = 0.3, SC_MAX = 3;
+
+  function beginDrag(x, y) {
+    drag = { x0: x, y0: y, yaw0: yawDeg, py0: tune.py };
+    spinHoldUntil = performance.now() + 2500;
+  }
+  function moveDrag(x, y) {
+    if (!drag) return;
+    yawDeg = drag.yaw0 + (x - drag.x0) * 0.5;
+    tune.py = clamp(drag.py0 - (y - drag.y0) * 0.0022, -PY_LIMIT, PY_LIMIT);
+    applyPose();
+    spinHoldUntil = performance.now() + 2500;
+  }
+  function endDrag() {
+    if (!drag) return;
+    drag = null;
+    savePose();
+  }
+  function zoomBy(k) {
+    tune.sc = clamp(tune.sc * k, SC_MIN, SC_MAX);
+    applyPose();
+    spinHoldUntil = performance.now() + 2500;
+  }
 
   document.addEventListener("touchstart", (e) => {
     if (!currentPivot || isUI(e.target)) return;
@@ -948,8 +986,7 @@
       tStartSc = tune.sc;
     } else if (e.touches.length === 1) {
       touchMode = 1;
-      tStartX = e.touches[0].clientX;
-      tStartYaw = yawDeg;
+      beginDrag(e.touches[0].clientX, e.touches[0].clientY);
     }
   }, { passive: true });
 
@@ -957,18 +994,38 @@
     if (!currentPivot) return;
     if (touchMode === 2 && e.touches.length === 2) {
       const k = twoDist(e.touches[0], e.touches[1]) / tStartDist;
-      tune.sc = clamp(tStartSc * k, 0.25, 4);
-      normalizeModel(currentModel);
+      tune.sc = clamp(tStartSc * k, SC_MIN, SC_MAX);
+      applyPose();
     } else if (touchMode === 1 && e.touches.length === 1) {
-      yawDeg = tStartYaw + (e.touches[0].clientX - tStartX) * 0.5;
-      currentPivot.setAttribute("rotation", { x: 0, y: 0, z: yawDeg });
+      moveDrag(e.touches[0].clientX, e.touches[0].clientY);
     }
   }, { passive: true });
 
   document.addEventListener("touchend", () => {
-    if (touchMode) { spinHoldUntil = performance.now() + 2500; savePose(); }
+    endDrag();
     touchMode = 0;
   }, { passive: true });
+
+  // 电脑端：鼠标拖动 + 滚轮
+  let mouseDown = false;
+  document.addEventListener("mousedown", (e) => {
+    if (e.button !== 0 || !currentPivot || isUI(e.target)) return;
+    mouseDown = true;
+    beginDrag(e.clientX, e.clientY);
+  });
+  document.addEventListener("mousemove", (e) => {
+    if (!mouseDown) return;
+    moveDrag(e.clientX, e.clientY);
+  });
+  document.addEventListener("mouseup", () => {
+    mouseDown = false;
+    endDrag();
+  });
+  document.addEventListener("wheel", (e) => {
+    if (!currentPivot || isUI(e.target)) return;
+    e.preventDefault();
+    zoomBy(Math.exp(-e.deltaY * 0.0016));
+  }, { passive: false });
 
   // ---------- 调试面板 ----------
   const dbgEl = $("dbg");
