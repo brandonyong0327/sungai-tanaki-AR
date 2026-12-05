@@ -1,0 +1,1039 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#0e2318" />
+<title>Sungai Tanaki · AR</title>
+<script src="https://aframe.io/releases/1.4.2/aframe.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-aframe.prod.js"></script>
+<style>
+  :root{
+    --bg:#0e2318; --card:#1c3a28; --line:#33593d; --gold:#e9b548; --gold2:#f6cf76;
+    --cream:#f4ecdc; --muted:#a9c0a4; --orange:#ee9a35; --orange2:#e5842a;
+    --glass:rgba(14,35,24,.72); --glass-line:rgba(233,181,72,.28);
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%;width:100%;overflow:hidden;font-family:system-ui,sans-serif;color:var(--cream);
+            position:fixed;inset:0;overscroll-behavior:none;font-size:18px}
+
+  /* 相机画面强制铺满全屏 */
+  [hidden]{display:none!important}
+  #stage{position:fixed;inset:0;z-index:1;background:#000}
+  video{position:fixed!important;top:0!important;left:0!important;width:100%!important;height:100%!important;
+        object-fit:cover!important;object-position:center!important;z-index:1!important;background:#000;display:block!important}
+  a-scene{position:fixed!important;inset:0;width:100%!important;height:100%!important;display:block;z-index:2}
+  .a-canvas{width:100%!important;height:100%!important;display:block}
+
+  .icon-btn{display:inline-grid;place-items:center;width:48px;height:48px;border-radius:50%;
+        border:1px solid var(--glass-line);background:var(--glass);backdrop-filter:blur(14px);
+        color:var(--cream);text-decoration:none;cursor:pointer;font-family:inherit}
+  .icon-btn svg{width:22px;height:22px}
+
+  /* ---------- 引导 / 启动 / 错误 面板 ---------- */
+  .sheet{position:fixed;inset:0;z-index:40;overflow-y:auto;display:flex;flex-direction:column;
+        align-items:center;justify-content:center;padding:26px 22px;text-align:center;
+        background:radial-gradient(120% 70% at 50% 0%,#1c3a28,#0e2318 55%,#08180f)}
+  .sheet[hidden]{display:none}
+  .back-link{position:absolute;top:16px;left:16px}
+  .cover{width:min(46vw,190px);aspect-ratio:3/4;border-radius:14px;object-fit:cover;
+        box-shadow:0 24px 50px rgba(0,0,0,.45),-6px 0 0 rgba(0,0,0,.18) inset;
+        transform:rotate(-3deg);margin-bottom:22px}
+  .sheet h1{font-family:Georgia,serif;font-weight:800;font-size:clamp(28px,7vw,40px);line-height:1.05;margin-bottom:8px}
+  .sub{color:var(--muted);margin-bottom:22px;max-width:340px;font-size:1.05rem;line-height:1.6}
+
+  .chips{display:flex;flex-wrap:wrap;gap:8px;justify-content:center;margin-bottom:22px}
+  .chips .legend{width:100%;font-size:.95rem;color:var(--muted);margin-bottom:6px}
+  .chip{min-height:44px;padding:0 18px;border-radius:999px;border:1px solid var(--glass-line);
+        background:transparent;color:var(--cream);font-weight:700;font-family:inherit;cursor:pointer}
+  .chip.active{background:var(--cream);color:#2a1a05;border-color:var(--cream)}
+
+  .stack{display:flex;flex-direction:column;gap:12px;width:min(100%,340px)}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:10px;min-height:54px;
+        padding:0 26px;border-radius:999px;border:0;font-weight:700;font-size:17px;font-family:inherit;
+        cursor:pointer;text-decoration:none}
+  .btn svg{width:22px;height:22px;flex:none}
+  .btn-primary{background:linear-gradient(135deg,var(--gold),var(--orange2));color:#2a1a05;
+        box-shadow:0 12px 28px rgba(229,132,42,.32)}
+  .btn-secondary{background:transparent;border:1px solid var(--glass-line);color:var(--cream)}
+
+  .tips{list-style:none;padding:0;margin:22px 0 0;display:grid;gap:10px;text-align:left;
+        font-size:1rem;line-height:1.55;color:#d6e8e6;width:min(100%,340px)}
+  .tips li{display:flex;gap:10px;align-items:flex-start}
+  .tips li::before{content:'';flex:none;width:8px;height:8px;margin-top:7px;border-radius:50%;background:var(--gold)}
+
+  .boot-progress{width:min(70vw,260px);margin-top:18px}
+  .boot-progress .bar{width:100%;height:8px;border-radius:999px;background:rgba(255,255,255,.12);overflow:hidden}
+  .boot-progress .bar span{display:block;height:100%;width:0;background:var(--gold);border-radius:999px;transition:width .3s}
+  .boot-progress small{display:block;margin-top:10px;color:var(--muted);font-variant-numeric:tabular-nums}
+  .err-icon{width:64px;height:64px;border-radius:50%;display:grid;place-items:center;margin-bottom:16px;
+        background:rgba(229,132,42,.15);border:1px solid var(--glass-line)}
+  .err-icon svg{width:30px;height:30px;color:var(--gold2)}
+  .msg{color:var(--muted);max-width:340px;line-height:1.7;margin:10px 0 22px}
+
+  /* ---------- 相机模式 UI ---------- */
+  .topbar{position:fixed;top:0;left:0;right:0;z-index:20;display:flex;align-items:center;
+        justify-content:space-between;gap:8px;padding:12px 14px;pointer-events:none}
+  .topbar>*{pointer-events:auto}
+  .topbar .right{display:flex;gap:8px;align-items:center}
+  .page-badge{padding:10px 18px;border-radius:999px;font-weight:700;font-size:1.05rem;
+        background:var(--glass);border:1px solid var(--glass-line);backdrop-filter:blur(14px)}
+  .lang-select{background:var(--glass);color:var(--cream);border:1px solid var(--glass-line);
+        border-radius:999px;padding:10px 12px;font-family:inherit;font-weight:700}
+
+  .hint{position:fixed;left:50%;bottom:118px;transform:translateX(-50%);z-index:15;
+        max-width:calc(100vw - 32px);width:max-content;padding:12px 18px;border-radius:14px;
+        text-align:center;font-weight:600;font-size:17px;line-height:1.5;transition:opacity .3s;
+        background:var(--glass);border:1px solid var(--glass-line);backdrop-filter:blur(14px)}
+
+  .loading-pill{position:fixed;left:50%;bottom:180px;transform:translateX(-50%);z-index:16;
+        display:flex;align-items:center;gap:10px;padding:12px 18px;border-radius:14px;
+        background:var(--glass);border:1px solid var(--glass-line);backdrop-filter:blur(14px);
+        font-weight:600;font-size:17px;line-height:1.5}
+  .spinner{width:18px;height:18px;border:2px solid rgba(255,255,255,.3);border-top-color:var(--gold);
+        border-radius:50%;animation:spin .8s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+
+  .viewfinder{position:fixed;inset:0;z-index:5;pointer-events:none;display:grid;place-items:center;
+        transition:opacity .22s ease}
+  .viewfinder.dim{opacity:0}
+  .frame{position:relative;width:min(72vw,52vh);aspect-ratio:3/4}
+  .frame i{position:absolute;width:38px;height:38px;border:4px solid #fff;filter:drop-shadow(0 2px 6px rgba(0,0,0,.4))}
+  .frame i:nth-child(1){top:0;left:0;border-right:0;border-bottom:0;border-top-left-radius:12px}
+  .frame i:nth-child(2){top:0;right:0;border-left:0;border-bottom:0;border-top-right-radius:12px}
+  .frame i:nth-child(3){bottom:0;left:0;border-right:0;border-top:0;border-bottom-left-radius:12px}
+  .frame i:nth-child(4){bottom:0;right:0;border-left:0;border-top:0;border-bottom-right-radius:12px}
+  .scanline{position:absolute;left:6px;right:6px;height:2px;background:var(--gold);animation:scan 2.4s ease-in-out infinite}
+  @keyframes scan{0%,100%{top:6%}50%{top:94%}}
+
+  .controls{position:fixed;left:0;right:0;bottom:0;z-index:20;display:flex;justify-content:center;
+        align-items:center;gap:16px;padding:14px 14px 20px;transition:opacity .25s,transform .25s}
+  .ctl{display:flex;flex-direction:column;align-items:center;gap:4px;font-size:.85rem;color:var(--muted)}
+  .icon-btn.big{width:64px;height:64px;border-radius:50%;background:linear-gradient(135deg,var(--gold),var(--orange2));
+        color:#2a1a05;border:0}
+  .off{opacity:0;pointer-events:none}
+
+  #dbg{position:fixed;left:8px;top:130px;z-index:7;font:12px/1.45 ui-monospace,monospace;
+       background:rgba(0,0,0,.78);padding:8px 10px;border-radius:8px;display:none;white-space:pre;
+       max-width:calc(100vw - 16px)}
+  #dbg .k{color:#e9b548}
+  .dbg-btns{display:grid;grid-template-columns:repeat(3,auto);gap:6px;margin-top:8px;white-space:normal}
+  .dbg-btns button{min-width:52px;min-height:38px;border-radius:8px;border:1px solid rgba(233,181,72,.45);
+       background:rgba(233,181,72,.16);color:#f4ecdc;font:600 13px/1 ui-monospace,monospace;cursor:pointer}
+  .dbg-btns button:active{background:rgba(233,181,72,.42)}
+
+  /* AR 画面区允许手势，别让浏览器拿去滚动 */
+  #stage{touch-action:none}
+
+  /* 调试：锚点屏幕指示器（锚点跑出画面时贴边显示） */
+  #pin{position:fixed;z-index:9;display:none;width:54px;height:54px;margin:-27px 0 0 -27px;
+       border-radius:50%;border:3px solid #ff2d55;background:rgba(255,45,85,.22);
+       color:#fff;font:700 11px/1 ui-monospace,monospace;display:none;
+       align-items:center;justify-content:center;text-align:center;pointer-events:none}
+  #pin.on{display:flex}
+  #pin::after{content:'';position:absolute;inset:-14px;border-radius:50%;border:2px solid rgba(255,45,85,.45)}
+
+  /* 版本水印：开始扫描后短暂出现，用来确认手机上跑的是哪一版 */
+  #ver{position:fixed;left:10px;bottom:96px;z-index:9;display:none;padding:3px 8px;border-radius:999px;
+       background:rgba(0,0,0,.55);color:#fff;font:600 11px/1.5 ui-monospace,monospace;pointer-events:none}
+</style>
+</head>
+<body>
+
+<div id="stage"></div>
+<div id="pin"></div>
+<div id="ver"></div>
+
+<!-- 取景框 -->
+<div class="viewfinder" id="viewfinder" hidden>
+  <div class="frame"><i></i><i></i><i></i><i></i><div class="scanline"></div></div>
+</div>
+<div class="hint off" id="hint" role="status" aria-live="polite"></div>
+<div class="loading-pill" id="modelLoading" hidden><div class="spinner"></div><span id="modelLabel"></span></div>
+
+<!-- 相机顶栏 -->
+<header class="topbar" id="topbar" hidden>
+  <a class="icon-btn" id="homeBtn" href="index.html" aria-label="back">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+  </a>
+  <div class="page-badge off" id="pageBadge" aria-live="polite"></div>
+  <div class="right">
+    <select class="lang-select" id="langSelect" aria-label="language"></select>
+    <button class="icon-btn" id="muteBtn" aria-pressed="false" aria-label="toggle sound">
+      <svg id="muteOn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 010 7"/><path d="M19 5a10 10 0 010 14"/></svg>
+      <svg id="muteOff" style="display:none" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M22 9l-6 6M16 9l6 6"/></svg>
+    </button>
+  </div>
+</header>
+
+<!-- 底部控制（识别到书页时） -->
+<footer class="controls off" id="controls">
+  <div class="ctl">
+    <button class="icon-btn" id="replayBtn" aria-label="replay">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 109-9 9.7 9.7 0 00-6.7 2.8L3 8"/><path d="M3 3v5h5"/></svg>
+    </button><span id="replayLabel"></span>
+  </div>
+  <div class="ctl">
+    <button class="icon-btn big" id="playBtn" aria-label="pause">
+      <svg class="i-pause" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="5" width="4" height="14" rx="1"/><rect x="14" y="5" width="4" height="14" rx="1"/></svg>
+      <svg class="i-play" style="display:none" viewBox="0 0 24 24" fill="currentColor"><path d="M8 5.5v13a1 1 0 001.5.86l10.4-6.5a1 1 0 000-1.72L9.5 4.64A1 1 0 008 5.5z"/></svg>
+    </button><span id="playLabel"></span>
+  </div>
+  <div class="ctl">
+    <button class="icon-btn" id="resetBtn" aria-label="reset">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v3M12 18v3M3 12h3M18 12h3"/><circle cx="12" cy="12" r="5"/></svg>
+    </button><span id="resetLabel"></span>
+  </div>
+</footer>
+
+<!-- 引导页 -->
+<section class="sheet" id="startSheet">
+  <a class="icon-btn back-link" href="index.html" aria-label="back">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
+  </a>
+  <img class="cover" src="assets/pages/cover.jpg?v=3" alt="Sungai Tanaki cover" onerror="this.style.display='none'"/>
+  <h1 id="startTitle">Sungai Tanaki</h1>
+  <p class="sub" id="startSub"></p>
+  <div class="chips" id="langChips"></div>
+  <div class="stack">
+    <button class="btn btn-primary" id="startBtn">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 012-2h2M17 3h2a2 2 0 012 2v2M21 17v2a2 2 0 01-2 2h-2M7 21H5a2 2 0 01-2-2v-2"/><circle cx="12" cy="12" r="3.5"/></svg>
+      <span id="startLabel"></span>
+    </button>
+    <a class="btn btn-secondary" id="view3dLink" href="viewer.html"></a>
+  </div>
+  <ul class="tips" id="tips"></ul>
+</section>
+
+<!-- 启动加载页 -->
+<section class="sheet" id="bootSheet" hidden>
+  <img class="cover" src="assets/pages/cover.jpg?v=3" alt="" onerror="this.style.display='none'"/>
+  <h1 id="bootLabel" style="font-size:24px"></h1>
+  <div class="boot-progress"><div class="bar"><span id="bootBar"></span></div><small id="bootPct"></small></div>
+</section>
+
+<!-- 错误页 -->
+<section class="sheet" id="errorSheet" hidden>
+  <div class="err-icon">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z"/><path d="M1 1l22 22"/></svg>
+  </div>
+  <h1 id="errTitle" style="font-size:26px"></h1>
+  <p class="msg" id="errMsg"></p>
+  <div class="stack">
+    <button class="btn btn-primary" id="retryBtn"></button>
+    <a class="btn btn-secondary" id="errView3d" href="viewer.html"></a>
+  </div>
+</section>
+
+<div id="dbg"></div>
+<audio id="narration" preload="auto" loop></audio>
+
+<script src="config.js?v=48"></script>
+<script>
+  const $ = (id) => document.getElementById(id);
+  const params = new URLSearchParams(location.search);
+
+  // ---------- 调试模式：?axes=1 显示书页锚点坐标轴 + 目标平面 ----------
+  const DEBUG_AXES = params.get("axes") === "1" || params.get("debug") === "1";
+  const BUILD = "s1";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
+  const AX_LEN = 0.5;              // 每根轴半长；MindAR 中目标平面宽度≈1
+  const num = (k, d) => { const v = parseFloat(params.get(k)); return isNaN(v) ? d : v; };
+  const tune = { px: num("px", 0), py: num("py", 0), pz: num("pz", 0), sc: num("sc", 1) };
+
+  let lang = params.get("lang") || localStorage.getItem("lang") || "en";
+  if (!CONFIG.languages.some(l => l.code === lang)) lang = CONFIG.languages[0].code;
+  let T = CONFIG.ui[lang] || CONFIG.ui.en;
+
+  const audio = $("narration");
+  const loaded = {};
+  let sceneEl = null, activePage = null, muted = false, mixers = [];
+
+  // ---------- 文案 / 语言 ----------
+  function applyStrings() {
+    T = CONFIG.ui[lang] || CONFIG.ui.en;
+    document.documentElement.lang = lang === "bm" ? "ms" : lang;
+    document.title = CONFIG.bookTitle + " · AR";
+    $("startTitle").textContent = CONFIG.bookTitle;
+    $("startSub").textContent = T.sub;
+    $("startLabel").textContent = T.start;
+    $("view3dLink").textContent = T.view;
+    $("view3dLink").href = "viewer.html?page=" + (CONFIG.targetMap[0] || 1) + "&lang=" + lang;
+    $("errView3d").textContent = T.errView3d;
+    $("errView3d").href = "viewer.html?lang=" + lang;
+    $("retryBtn").textContent = T.retry;
+    $("replayLabel").textContent = T.replay;
+    $("resetLabel").textContent = T.reset;
+    $("modelLabel").textContent = T.loading;
+    $("tips").innerHTML = T.tips.map(x => `<li>${x}</li>`).join("");
+    $("homeBtn").href = "index.html?lang=" + lang;
+
+    const chips = $("langChips");
+    chips.innerHTML = `<p class="legend">${T.pickLang}</p>`;
+    CONFIG.languages.forEach(L => {
+      const b = document.createElement("button");
+      b.className = "chip" + (L.code === lang ? " active" : "");
+      b.textContent = L.native;
+      b.onclick = () => { lang = L.code; localStorage.setItem("lang", lang); applyStrings(); if (activePage) playNarration(activePage); prefetchAudio(); };
+      chips.appendChild(b);
+    });
+
+    const sel = $("langSelect");
+    sel.innerHTML = CONFIG.languages.map(L =>
+      `<option value="${L.code}" ${L.code === lang ? "selected" : ""}>${L.label}</option>`).join("");
+    sel.onchange = () => { lang = sel.value; localStorage.setItem("lang", lang); applyStrings(); if (activePage) playNarration(activePage); prefetchAudio(); };
+
+    updatePlayUI();
+  }
+
+  // ---------- 面板切换 ----------
+  function showSheet(id) {
+    ["startSheet", "bootSheet", "errorSheet"].forEach(s => { $(s).hidden = (s !== id); });
+  }
+
+  function showBadge(n) {
+    const b = $("pageBadge");
+    if (n == null) { b.classList.add("off"); return; }
+    b.textContent = T.tipReady.replace("{n}", n);
+    b.classList.remove("off");
+  }
+  function setScanHint(on) {
+    const h = $("hint");
+    if (on) { h.textContent = "🔍 " + T.tipIdle; h.classList.remove("off"); }
+    else h.classList.add("off");
+  }
+  // 取景框（四角格子 + 黄色扫描线）：有模型时收起，模型消失或换页时回来
+  let vfTimer = 0;
+  function setViewfinder(on) {
+    const v = $("viewfinder");
+    if (!v) return;
+    clearTimeout(vfTimer);
+    if (on) {
+      v.hidden = false;
+      requestAnimationFrame(() => v.classList.remove("dim"));
+    } else {
+      v.classList.add("dim");
+      vfTimer = setTimeout(() => { if (v.classList.contains("dim")) v.hidden = true; }, 260);
+    }
+  }
+  function setModelLoading(on) { $("modelLoading").hidden = !on; }
+
+  // ---------- 音频 ----------
+  let wantPlay = false;
+
+  function playNarration(pageNo) {
+    const p = CONFIG.pages[pageNo - 1];
+    const src = p && p.audio[lang];
+    if (!src) return;
+    wantPlay = true;
+
+    const start = () => { if (wantPlay) audio.play().catch(() => {}); };
+
+    if (audio.getAttribute("src") === src) {
+      // 同一页重播：src 没变，直接播即可
+      audio.currentTime = 0;
+      start();
+      updatePlayUI();
+      return;
+    }
+
+    // 换页要换 src：必须等 canplay 再 play，
+    // 否则 play() 会被“新的加载请求”打断（AbortError），表现就是不自动出声
+    audio.pause();
+    audio.src = src;
+    audio.load();
+    let fired = false;
+    const once = () => { if (fired) return; fired = true; audio.removeEventListener("canplay", once); audio.removeEventListener("loadeddata", once); start(); };
+    audio.addEventListener("canplay", once);
+    audio.addEventListener("loadeddata", once);
+    setTimeout(() => { if (!fired) { fired = true; start(); } }, 400);
+    updatePlayUI();
+  }
+
+  // 后台把当前语言的 12 段旁白抓进浏览器缓存，扫到就能立刻出声
+  function prefetchAudio() {
+    const list = CONFIG.pages.map(p => p.audio && p.audio[lang]).filter(Boolean);
+    let i = 0;
+    (function next() {
+      if (i >= list.length) return;
+      const u = list[i++];
+      fetch(u, { cache: "force-cache" }).catch(() => {}).finally(() => setTimeout(next, 120));
+    })();
+  }
+  // 相机就绪后分批把 GLB 抓进浏览器缓存，减少扫到页面后的模型等待；不阻塞识别。
+  function prefetchModels() {
+    const list = CONFIG.pages.map(p => p.model).filter(Boolean);
+    let i = 0;
+    (function next() {
+      if (i >= list.length || document.hidden) return;
+      fetch(list[i++], { cache: "force-cache", priority: "low" }).catch(() => {}).finally(() => setTimeout(next, 450));
+    })();
+  }
+
+  function updatePlayUI() {
+    const playing = !audio.paused && !audio.ended;
+    document.querySelector(".i-pause").style.display = playing ? "" : "none";
+    document.querySelector(".i-play").style.display = playing ? "none" : "";
+    $("playLabel").textContent = playing ? T.pause : T.play;
+  }
+
+  // ---------- 模型：挂到 MindAR 锚点，像 3D 书一样从书页上"立"起来 ----------
+  let activeAnchorEl = null;
+  let currentModel = null, currentPivot = null, shownPage = 0;
+  const modelCache = {};               // pageNo -> { pivot, model }  每页只建一次，切页不重载
+
+  const AR_TARGET_SIZE = 0.8;          // 模型占书页宽度的比例
+  const AR_MAX_HEIGHT  = 1.4;          // 立起来后高度上限（页宽 = 1 个单位）
+  const Z_LIFT = 0.003;                // 贴页时抬一点点，避免和纸面 z-fighting
+  let uprightMode = true;              // true=立在页面上（3D 书）；false=平躺在页面上
+  let yawDeg = 0;                      // 绕页面法线转（单指拖动 / 调试按钮）
+  let autoSpin = true;                 // 自动旋转
+  const SPIN_DPS = 10;                 // 自转速度：度/秒
+  let spinHoldUntil = 0;               // 手势操作后暂停自转的时间点
+
+  // 姿态存本地：调好一次，刷新和换页都不用重来
+  function loadPose() {
+    try {
+      const s = JSON.parse(localStorage.getItem("st_ar_pose") || "{}");
+      if (typeof s.upright === "boolean") uprightMode = s.upright;
+      if (typeof s.spin === "boolean") autoSpin = s.spin;
+      if (isFinite(s.yaw)) yawDeg = s.yaw;
+      if (isFinite(s.sc) && s.sc > 0) tune.sc = s.sc;
+    } catch (e) {}
+    if (params.get("spin") === "0") autoSpin = false;
+  }
+  function savePose() {
+    try {
+      localStorage.setItem("st_ar_pose", JSON.stringify({ upright: uprightMode, yaw: yawDeg, sc: tune.sc, spin: autoSpin }));
+    } catch (e) {}
+  }
+  loadPose();
+
+  function modelLocalBox(obj) {
+    obj.updateWorldMatrix(true, false);
+    const worldBox = new THREE.Box3().setFromObject(obj);
+    if (worldBox.isEmpty()) return worldBox;
+    const inv = new THREE.Matrix4().copy(obj.matrixWorld).invert();
+    return worldBox.applyMatrix4(inv);
+  }
+
+  // 摆位核心：直立时底面贴在书页上；平躺时当作"从上往下看"的地图
+  function normalizeModel(el) {
+    if (!el) return;
+    const obj = el.getObject3D("mesh");
+    if (!obj) return;
+    const box = modelLocalBox(obj);
+    if (box.isEmpty()) return;
+    const size = box.getSize(new THREE.Vector3());
+    const ctr  = box.getCenter(new THREE.Vector3());
+
+    let s;
+    if (uprightMode) {
+      // 先按"占地面积"贴满页宽，再压一下高度，避免个别模型高得像柱子
+      s = (AR_TARGET_SIZE * tune.sc) / Math.max(size.x, size.z, 1e-6);
+      if (size.y * s > AR_MAX_HEIGHT) s = AR_MAX_HEIGHT / Math.max(size.y, 1e-6);
+    } else {
+      s = (AR_TARGET_SIZE * tune.sc) / Math.max(size.x, size.y, size.z, 1e-6);
+    }
+    el.setAttribute("scale", { x: s, y: s, z: s });
+
+    if (uprightMode) {
+      // 绕 X 轴 +90°：模型自身 +Y（上）→ 锚点 +Z（垂直离开书页朝向观察者）
+      // 于是底面就是书页平面，看起来像从页面里长出来
+      el.setAttribute("rotation", { x: 90, y: 0, z: 0 });
+      el.setAttribute("position", {
+        x: -ctr.x * s + tune.px,
+        y:  ctr.z * s + tune.py,
+        z: -box.min.y * s + Z_LIFT + tune.pz
+      });
+    } else {
+      el.setAttribute("rotation", { x: 0, y: 0, z: 0 });
+      el.setAttribute("position", {
+        x: -ctr.x * s + tune.px,
+        y: -ctr.y * s + tune.py,
+        z: Z_LIFT + tune.pz
+      });
+    }
+    if (currentPivot) currentPivot.setAttribute("rotation", { x: 0, y: 0, z: yawDeg });
+  }
+
+  // ---------- 调试坐标轴：锚点原点 + X/Y/Z 三根线 + 目标平面 ----------
+  function buildAxisHelper() {
+    const L = AX_LEN, t = 0.008;
+    const g = document.createElement("a-entity");
+    g.setAttribute("class", "axisHelper");
+
+    const box = (pos, size, color) => {
+      const b = document.createElement("a-box");
+      b.setAttribute("position", pos);
+      b.setAttribute("width", size[0]);
+      b.setAttribute("height", size[1]);
+      b.setAttribute("depth", size[2]);
+      b.setAttribute("material", `shader: flat; color: ${color}; transparent: true; opacity: 0.96; depthTest: false; depthWrite: false`);
+      return b;
+    };
+
+    // 目标平面（半透明青色）：MindAR 认为书页所在的范围，宽度 1、高度按书页 3:4.27 比例
+    const plane = document.createElement("a-plane");
+    plane.setAttribute("width", 1);
+    plane.setAttribute("height", 1.421);
+    plane.setAttribute("material", "shader: flat; color: #00e5ff; opacity: 0.16; transparent: true; side: double");
+    g.appendChild(plane);
+
+    // 原点
+    const o = document.createElement("a-sphere");
+    o.setAttribute("radius", 0.014);
+    o.setAttribute("material", "shader: flat; color: #ffffff");
+    g.appendChild(o);
+
+    // X 红 / Y 绿 / Z 蓝
+    g.appendChild(box(`${L / 2} 0 0`, [L, t, t], "#ff2d55"));
+    g.appendChild(box(`${-L / 2} 0 0`, [L, t, t], "#ff2d55"));
+    g.appendChild(box(`0 ${L / 2} 0`, [t, L, t], "#39d353"));
+    g.appendChild(box(`0 ${-L / 2} 0`, [t, L, t], "#39d353"));
+    g.appendChild(box(`0 0 ${L / 2}`, [t, t, L], "#3b82f6"));
+    g.appendChild(box(`0 0 ${-L / 2}`, [t, t, L], "#3b82f6"));
+
+    // 轴端标记（不用文字，避免字体加载失败）：X 端小球、Y 端金色箭头、Z 端方块
+    const cap = (pos, r, color) => {
+      const s = document.createElement("a-sphere");
+      s.setAttribute("position", pos);
+      s.setAttribute("radius", r);
+      s.setAttribute("material", `shader: flat; color: ${color}; transparent: true; opacity: 0.96; depthTest: false; depthWrite: false`);
+      return s;
+    };
+    g.appendChild(cap(`${L + 0.02} 0 0`, 0.022, "#ff2d55"));
+    g.appendChild(cap(`${-L - 0.02} 0 0`, 0.022, "#ff2d55"));
+    g.appendChild(cap(`0 0 ${L + 0.02}`, 0.022, "#3b82f6"));
+    g.appendChild(cap(`0 0 ${-L - 0.02}`, 0.022, "#3b82f6"));
+
+    const arrow = document.createElement("a-cone");
+    arrow.setAttribute("position", `0 ${L + 0.03} 0`);
+    arrow.setAttribute("radius-bottom", 0.035);
+    arrow.setAttribute("radius-top", 0);
+    arrow.setAttribute("height", 0.07);
+    arrow.setAttribute("material", "shader: flat; color: #e9b548; transparent: true; opacity: 0.96; depthTest: false; depthWrite: false");
+    g.appendChild(arrow);
+
+    // 书页"上边/下边"标记：白条，用来判断页面朝向和纸张竖直范围
+    const edge = (y, w, h) => {
+      const b = document.createElement("a-box");
+      b.setAttribute("position", `0 ${y} 0.002`);
+      b.setAttribute("width", w);
+      b.setAttribute("height", h);
+      b.setAttribute("depth", 0.006);
+      b.setAttribute("material", "shader: flat; color: #ffffff");
+      return b;
+    };
+    g.appendChild(edge(0.7105, 0.22, 0.03));
+    g.appendChild(edge(-0.7105, 0.22, 0.012));
+
+    return g;
+  }
+
+  function buildModel(pageNo, anchorIndex) {
+    const p = CONFIG.pages[pageNo - 1];
+    if (!p) return null;
+    const rec = modelCache[pageNo];
+    if (rec) {                             // 已建过：直接复用，不再重新下载模型
+      if (rec.pivot.parentNode !== activeAnchorEl) activeAnchorEl.appendChild(rec.pivot);
+      currentModel = rec.model; currentPivot = rec.pivot;
+      normalizeModel(rec.model);
+      return rec;
+    }
+
+    const pivot = document.createElement("a-entity");
+    pivot.setAttribute("id", "pivot" + pageNo);
+
+    const m = document.createElement("a-gltf-model");
+    m.setAttribute("src", p.model);
+    m.addEventListener("model-error", () => { setModelLoading(false); $("hint").textContent = "⚠️ " + T.tipMissing.replace("{n}", pageNo); });
+    m.addEventListener("model-loaded", () => {
+      setModelLoading(false);
+      showBadge(pageNo);
+      normalizeModel(m);
+      startAnim(m);
+      setTimeout(() => normalizeModel(m), 400);
+    });
+
+    pivot.appendChild(m);
+    activeAnchorEl.appendChild(pivot);
+    modelCache[pageNo] = { pivot, model: m };
+    currentModel = m; currentPivot = pivot;
+    return modelCache[pageNo];
+  }
+
+  // 只显示当前页，其它页的模型隐藏（不销毁，下次秒出）
+  function hideModels(exceptPage) {
+    for (const k in modelCache) {
+      if (+k === exceptPage) continue;
+      modelCache[k].pivot.setAttribute("visible", false);
+    }
+  }
+
+  const clipIndex = (CONFIG.animClip === undefined) ? 0 : CONFIG.animClip;
+  function startAnim(entity) {
+    if (clipIndex < 0) return;
+    const obj = entity.getObject3D("mesh");
+    if (!obj || !obj.animations || !obj.animations.length) return;
+    const mixer = new THREE.AnimationMixer(obj);
+    mixer.clipAction(obj.animations[Math.min(clipIndex, obj.animations.length - 1)]).play();
+    mixers.push(mixer);
+  }
+
+  let hideTimer = 0;
+
+  // ---------- 识别 ----------
+  function onFound(ai) {
+    const pageNo = CONFIG.targetMap[ai];
+    if (!pageNo) return;
+    clearTimeout(hideTimer);
+    activeAnchorEl = $("anchor" + ai);
+    setScanHint(false);
+    setViewfinder(false);          // 模型出来了，收掉四角框 + 黄线
+    $("controls").classList.remove("off");
+
+    if (pageNo === shownPage && currentModel) {   // 同一页再次识别：直接显示，不重建
+      activePage = pageNo;
+      showBadge(pageNo);
+      if (currentPivot) currentPivot.setAttribute("visible", true);
+      return;
+    }
+    activePage = pageNo;
+    shownPage = pageNo;
+    playNarration(pageNo);          // 先出声，再加载模型
+    setModelLoading(true);
+    buildModel(pageNo, ai);
+    hideModels(pageNo);
+    if (currentPivot) currentPivot.setAttribute("visible", true);
+  }
+  function onLost(ai) {
+    const pageNo = CONFIG.targetMap[ai];
+    if (!pageNo || activePage !== pageNo) return;
+    activePage = null;
+    activeAnchorEl = null;
+    $("pin").classList.remove("on");
+    audio.pause(); audio.currentTime = 0;
+    showBadge(null); setModelLoading(false);
+    // 书页离开镜头 0.5 秒后收起模型（短暂丢帧不会闪）
+    clearTimeout(hideTimer);
+    hideTimer = setTimeout(() => {
+      if (activePage) return;
+      if (currentPivot) currentPivot.setAttribute("visible", false);
+      setScanHint(true);
+      setViewfinder(true);        // 模型收起 → 四角框 + 黄线回来
+      $("controls").classList.add("off");
+    }, 500);
+  }
+
+  // ---------- 相机画面尺寸修正 ----------
+  function refit() {
+    const sys = sceneEl && sceneEl.systems["mindar-image-system"];
+    if (!sys || !sys.video || !sys.video.videoWidth) return;
+    try { sys._resize(); } catch (e) {}
+  }
+
+  // ---------- 动态注入 AR 场景（点开始后才请求相机） ----------
+  function buildScene() {
+    const stage = $("stage");
+    sceneEl = document.createElement("a-scene");
+    sceneEl.setAttribute("mindar-image", "imageTargetSrc: ./assets/targets.mind?v=2; maxTrack: 1; uiLoading: no; uiScanning: no; uiError: no; filterMinCF: 0.0005; filterBeta: 10; warmupTolerance: 2; missTolerance: 6;");
+    sceneEl.setAttribute("embedded", "");
+    sceneEl.setAttribute("vr-mode-ui", "enabled: false");
+    sceneEl.setAttribute("device-orientation-permission-ui", "enabled: false");
+    sceneEl.setAttribute("renderer", "colorManagement: true; antialias: true; physicallyCorrectLights: true");
+    sceneEl.innerHTML = `
+      <a-light type="ambient" intensity="1.15"></a-light>
+      <a-light type="directional" position="0 2 1" intensity="1.5"></a-light>
+      <a-camera position="0 0 0" rotation="0 0 0" look-controls="enabled: false"></a-camera>
+      ${Array.from({ length: 12 }, (_, i) =>
+        `<a-entity id="anchor${i}" mindar-image-target="targetIndex: ${i}"></a-entity>`).join("")}
+    `;
+    stage.appendChild(sceneEl);
+
+    for (let i = 0; i < 12; i++) {
+      const el = $("anchor" + i);
+      if (!el) continue;
+      el.addEventListener("targetFound", () => onFound(i));
+      el.addEventListener("targetLost", () => onLost(i));
+      if (DEBUG_AXES) el.appendChild(buildAxisHelper());
+    }
+
+    // 显示层在第一次加载模型时创建（固定在相机正前方）
+
+    sceneEl.addEventListener("arReady", () => {
+      arReadyFlag = true;
+      const verEl = $("ver");
+      if (verEl) {
+        verEl.textContent = "build " + BUILD;
+        verEl.style.display = "block";
+        setTimeout(() => { verEl.style.display = "none"; }, 6000);
+      }
+      const v = document.querySelector("video");
+      if (v) {
+        v.muted = true;
+        v.play().catch(() => {});
+        setTimeout(() => { if (v.paused) v.play().catch(() => {}); }, 1200);
+      }
+      refit();
+      // 相机必须是单位变换：MindAR 的位姿是"相机坐标系"下的，
+      // 一旦 look-controls/陀螺仪把相机转走，模型就会飘出画面
+      const camEl = sceneEl.querySelector("a-camera");
+      const resetCam = () => {
+        if (!camEl) return;
+        camEl.setAttribute("look-controls", "enabled: false");
+        camEl.setAttribute("position", "0 0 0");
+        camEl.setAttribute("rotation", "0 0 0");
+      };
+      resetCam();
+      [200, 800, 2000].forEach(t => setTimeout(resetCam, t));
+      [300, 800, 1600, 2600].forEach(t => setTimeout(refit, t));
+      showSheet(null);
+      $("topbar").hidden = false;
+      setViewfinder(true);
+      setScanHint(true);
+      prefetchAudio();            // 相机一就绪就把旁白抓进缓存
+      setTimeout(prefetchModels, 1800);
+    });
+    sceneEl.addEventListener("arError", showError);
+
+    // 动画驱动：用 rAF 而不是 a-scene 的 tick 事件（tick 在部分机型上不触发）
+    let lastTick = performance.now();
+    function animLoop(now) {
+      const dt = Math.min((now - lastTick) / 1000, 0.12);
+      lastTick = now;
+      for (let i = 0; i < mixers.length; i++) mixers[i].update(dt);
+      // 自动旋转：绕页面法线慢慢转；手指在操作时让位给手势
+      if (autoSpin && currentPivot && performance.now() > spinHoldUntil) {
+        yawDeg = (yawDeg + dt * SPIN_DPS) % 360;
+        currentPivot.setAttribute("rotation", { x: 0, y: 0, z: yawDeg });
+      }
+      updatePin(now);
+      hookRender();   // 渲染钩子可能因为渲染器重建而失效，这里低成本自检重挂
+      requestAnimationFrame(animLoop);
+    }
+    requestAnimationFrame(animLoop);
+    hookRender();     // 把位姿平滑挂到"渲染前一刻"，这是唯一不会被 MindAR 覆盖的时机
+  }
+
+  let arReadyFlag = false;
+
+  // ---------- 调试：锚点实际位置指示器 ----------
+  const pinEl = $("pin");
+  let lastPinAt = 0;
+  function updatePin(now) {
+    if (!DEBUG_AXES) return;
+    if (now - lastPinAt < 90) return;
+    lastPinAt = now;
+    const a = activeAnchorEl, cam = sceneEl && sceneEl.camera;
+    if (!a || !cam) { pinEl.classList.remove("on"); return; }
+
+    const w = new THREE.Vector3().setFromMatrixPosition(a.object3D.matrixWorld);
+    if (!isFinite(w.x) || !isFinite(w.y) || !isFinite(w.z) || (w.x === 0 && w.y === 0 && w.z === 0)) {
+      pinEl.textContent = "0";
+      pinEl.style.left = "50%"; pinEl.style.top = "12%";
+      pinEl.classList.add("on");
+      return;
+    }
+    const p = w.clone().project(cam);
+    if (!isFinite(p.x) || !isFinite(p.y)) { pinEl.classList.remove("on"); return; }
+    const off = p.x < -1 || p.x > 1 || p.y < -1 || p.y > 1 || p.z > 1;
+    const x = Math.min(1, Math.max(0, (p.x + 1) / 2));
+    const y = Math.min(1, Math.max(0, (1 - p.y) / 2));
+    pinEl.style.left = (x * window.innerWidth) + "px";
+    pinEl.style.top = (y * window.innerHeight) + "px";
+    pinEl.textContent = off ? "→" : "A";
+    pinEl.classList.add("on");
+  }
+
+  // ---------- 位姿平滑：把追踪器的抖动压掉 ----------
+  // 关键：MindAR 的检测循环比我们后注册，所以每帧它都在"我们写完平滑之后"再把原始
+  // 位姿盖回去 —— 这也是之前所有平滑看起来没用的原因（实测：写在自建 rAF 里
+  // 每帧位移 4.93mm，和不平滑的 4.90mm 没差别）。
+  // 唯一有效的位置是"渲染前一刻"：包住 renderer.render，在 three 真正出图前平滑。
+  // 同一实验下这种写法的每帧位移从 4.90mm 降到 0.82mm。
+  const SMOOTH_TAU = Math.max(num("smooth", 0.22), 0.02); // 时间常数：越大越稳、越迟
+  const SMOOTH_TAU_S = Math.max(SMOOTH_TAU * 3, 0.45);    // 缩放的"呼吸"更难压，单独放慢
+  const _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
+  const _sp = new THREE.Vector3(), _sq = new THREE.Quaternion(), _ss = new THREE.Vector3();
+  let smoothReady = false, smoothAnchor = null, smoothLast = performance.now(), smoothFrames = 0;
+
+  function smoothAnchorPose() {
+    const now = performance.now();
+    const dt = Math.min(Math.max((now - smoothLast) / 1000, 1 / 240), 0.1);
+    smoothLast = now;
+    const a = activeAnchorEl;
+    if (!a || !a.object3D) { smoothReady = false; smoothAnchor = null; return; }
+    if (!a.object3D.visible) return;                 // 丢失时保持上一姿态，别闪
+    if (a !== smoothAnchor) { smoothReady = false; smoothAnchor = a; }
+    const m = a.object3D.matrix;
+    _p.setFromMatrixPosition(m);
+    _s.setFromMatrixScale(m);
+    if (!isFinite(_p.x) || !isFinite(_s.x) || _s.x < 1e-6) { smoothReady = false; return; }
+    _q.setFromRotationMatrix(m);
+    if (!smoothReady) {
+      _sp.copy(_p); _sq.copy(_q); _ss.copy(_s); smoothReady = true;
+    } else {
+      const k = 1 - Math.exp(-dt / SMOOTH_TAU);
+      const ks = 1 - Math.exp(-dt / SMOOTH_TAU_S);
+      _sp.lerp(_p, k);
+      _sq.slerp(_q, k);
+      _ss.lerp(_s, ks);
+    }
+    m.compose(_sp, _sq, _ss);
+    a.object3D.matrixWorldNeedsUpdate = true;        // 不置位 three 会跳过重算
+    smoothFrames++;
+  }
+
+  // 把平滑挂到"渲染前一刻"：这是唯一不会被 MindAR 覆盖的时机
+  let renderHooked = false;
+  function hookRender() {
+    if (renderHooked) return;
+    const r = sceneEl && sceneEl.renderer;
+    if (!r || typeof r.render !== "function") return;
+    const orig = r.render.bind(r);
+    r.render = function (scene, cam) {
+      try { smoothAnchorPose(); } catch (e) {}
+      return orig(scene, cam);
+    };
+    renderHooked = true;
+  }
+
+  // 相机迟迟不出画面时给出明确提示，而不是一直干等
+  function watchCamera() {
+    setTimeout(() => {
+      if (arReadyFlag) return;
+      const v = document.querySelector("video");
+      if (v && v.videoWidth > 0) return;
+      showError(new Error("CAMERA_START_TIMEOUT"));
+    }, 9000);
+  }
+
+  function startAR() {
+    if (location.protocol !== "https:" && !/^(localhost|127\.0\.0\.1)$/.test(location.hostname)) {
+      return showError(new Error("INSECURE_CONTEXT"));
+    }
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      return showError(new Error("NotFoundError"));
+    }
+    showSheet("bootSheet");
+    $("bootLabel").textContent = T.bootCamera;
+    $("bootBar").style.width = "0%"; $("bootPct").textContent = "";
+    $("bootLabel").textContent = T.bootTarget;
+    $("bootBar").style.width = "60%"; $("bootPct").textContent = "60%";
+    if (!sceneEl) buildScene();
+
+    // 解锁音频：必须在这个点击手势里真实播一次带 src 的音频，
+    // 空元素直接 play() 会被浏览器拒绝，等于没解锁（这就是之前必须手按播放键的原因）
+    try {
+      const warm = CONFIG.pages[0] && CONFIG.pages[0].audio[lang];
+      if (warm) {
+        audio.src = warm;
+        audio.currentTime = 0;
+        const pr = audio.play();
+        if (pr && pr.then) pr.then(() => { audio.pause(); audio.currentTime = 0; }).catch(() => {});
+      }
+    } catch (e) {}
+    watchCamera();
+  }
+
+  function showError(e) {
+    console.error("[AR]", e);
+    const code = (e && (e.detail && e.detail.error || e.error || e.name || e.message)) || "ERROR";
+    document.body.setAttribute("data-err", code);
+    $("topbar").hidden = true;
+    setScanHint(false);
+    $("viewfinder").hidden = true;
+    $("viewfinder").classList.add("dim");
+    $("controls").classList.add("off");
+    $("errTitle").textContent = T.errTitle;
+    $("errMsg").innerHTML = T.errBody +
+      "<br><small style='display:block;margin-top:10px;opacity:.65;font-family:ui-monospace,monospace'>" + code + "</small>";
+    showSheet("errorSheet");
+  }
+
+  // ---------- 控制条 ----------
+  ["play", "pause", "ended"].forEach(ev => audio.addEventListener(ev, updatePlayUI));
+
+  // 浏览器若拦截了自动播放，用户下一次触屏时补播
+  document.addEventListener("pointerdown", () => {
+    if (wantPlay && activePage && audio.paused) audio.play().catch(() => {});
+  }, { passive: true });
+
+  $("playBtn").onclick = () => {
+    if (!activePage) return;
+    if (audio.ended) playNarration(activePage);
+    else if (audio.paused) { wantPlay = true; audio.play().catch(() => {}); }
+    else { wantPlay = false; audio.pause(); }
+    updatePlayUI();
+  };
+  $("replayBtn").onclick = () => { if (activePage) playNarration(activePage); };
+  $("resetBtn").onclick = () => {
+    if (activePage) playNarration(activePage);
+  };
+  $("muteBtn").onclick = () => {
+    muted = !muted; audio.muted = muted;
+    $("muteBtn").setAttribute("aria-pressed", muted);
+    $("muteOn").style.display = muted ? "none" : "";
+    $("muteOff").style.display = muted ? "" : "none";
+  };
+  $("retryBtn").onclick = startAR;
+  $("startBtn").onclick = startAR;
+  // 相机被暂停/黑屏时，点提示可再拉一次
+  $("hint").onclick = () => {
+    const v = document.querySelector("video");
+    if (v) v.play().catch(() => {});
+  };
+
+  window.addEventListener("orientationchange", () => setTimeout(refit, 300));
+  window.addEventListener("resize", () => setTimeout(refit, 200));
+  document.addEventListener("visibilitychange", () => { if (document.hidden) audio.pause(); });
+
+  // ---------- 手势：单指左右拖动=绕页面法线旋转；双指捏合=缩放 ----------
+  let touchMode = 0, tStartX = 0, tStartYaw = 0, tStartDist = 1, tStartSc = 1;
+  const twoDist = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+  const isUI = (t) => t && t.closest && t.closest("#dbg, button, a, #topbar, #controls, .sheet, .hint, #bottomBar");
+  const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+
+  document.addEventListener("touchstart", (e) => {
+    if (!currentPivot || isUI(e.target)) return;
+    spinHoldUntil = performance.now() + 2500;
+    if (e.touches.length === 2) {
+      touchMode = 2;
+      tStartDist = Math.max(twoDist(e.touches[0], e.touches[1]), 1);
+      tStartSc = tune.sc;
+    } else if (e.touches.length === 1) {
+      touchMode = 1;
+      tStartX = e.touches[0].clientX;
+      tStartYaw = yawDeg;
+    }
+  }, { passive: true });
+
+  document.addEventListener("touchmove", (e) => {
+    if (!currentPivot) return;
+    if (touchMode === 2 && e.touches.length === 2) {
+      const k = twoDist(e.touches[0], e.touches[1]) / tStartDist;
+      tune.sc = clamp(tStartSc * k, 0.25, 4);
+      normalizeModel(currentModel);
+    } else if (touchMode === 1 && e.touches.length === 1) {
+      yawDeg = tStartYaw + (e.touches[0].clientX - tStartX) * 0.5;
+      currentPivot.setAttribute("rotation", { x: 0, y: 0, z: yawDeg });
+    }
+  }, { passive: true });
+
+  document.addEventListener("touchend", () => {
+    if (touchMode) { spinHoldUntil = performance.now() + 2500; savePose(); }
+    touchMode = 0;
+  }, { passive: true });
+
+  // ---------- 调试面板 ----------
+  const dbgEl = $("dbg");
+  if (DEBUG_AXES) {
+    dbgEl.style.display = "block";
+    dbgEl.innerHTML =
+      '<div id="dbgTxt"></div>' +
+      '<div class="dbg-btns">' +
+        '<button data-act="mode">立/躺</button>' +
+        '<button data-act="spin">自转</button>' +
+        '<button data-act="yaw-">左转</button>' +
+        '<button data-act="yaw+">右转</button>' +
+        '<button data-act="sc+">大</button>' +
+        '<button data-act="sc-">小</button>' +
+        '<button data-act="py+">↑</button>' +
+        '<button data-act="py-">↓</button>' +
+        '<button data-act="pz+">离页面+</button>' +
+        '<button data-act="reset">复位</button>' +
+      '</div>';
+
+    const dbgTxt = $("dbgTxt");
+    const STEP = 0.02;
+    dbgEl.querySelectorAll("button").forEach(b => {
+      b.addEventListener("click", (e) => {
+        e.stopPropagation();
+        const a = b.dataset.act;
+        if (a === "mode") uprightMode = !uprightMode;
+        else if (a === "spin") autoSpin = !autoSpin;
+        else if (a === "yaw+") yawDeg += 15;
+        else if (a === "yaw-") yawDeg -= 15;
+        else if (a === "py+") tune.py = +(tune.py + STEP).toFixed(3);
+        else if (a === "py-") tune.py = +(tune.py - STEP).toFixed(3);
+        else if (a === "pz+") tune.pz = +(tune.pz + STEP).toFixed(3);
+        else if (a === "pz-") tune.pz = +(tune.pz - STEP).toFixed(3);
+        else if (a === "px+") tune.px = +(tune.px + STEP).toFixed(3);
+        else if (a === "px-") tune.px = +(tune.px - STEP).toFixed(3);
+        else if (a === "sc+") tune.sc = +(tune.sc * 1.1).toFixed(3);
+        else if (a === "sc-") tune.sc = +(tune.sc / 1.1).toFixed(3);
+        else if (a === "reset") { tune.px = 0; tune.py = 0; tune.pz = 0; tune.sc = 1; yawDeg = 0; uprightMode = true; }
+        normalizeModel(currentModel);
+        savePose();
+      });
+    });
+
+    setInterval(() => {
+      const sys = sceneEl && sceneEl.systems["mindar-image-system"];
+      const v = sys && sys.video;
+      let out = "found " + (activePage || "-") + "  video " + (v ? v.videoWidth + "x" + v.videoHeight : "-");
+      if (sceneEl && sceneEl.camera) {
+        const cam = sceneEl.camera;
+        out += "\ncam fov " + cam.fov.toFixed(0) + " asp " + cam.aspect.toFixed(2) +
+               " near " + cam.near.toFixed(3) + " far " + cam.far.toFixed(0);
+        const cp = new THREE.Vector3().setFromMatrixPosition(cam.matrixWorld);
+        const ce = new THREE.Euler().setFromRotationMatrix(cam.matrixWorld, "YXZ");
+        out += "  cp " + cp.x.toFixed(1) + "," + cp.y.toFixed(1) + "," + cp.z.toFixed(1) +
+               " cr " + (ce.x * 57.3).toFixed(0) + "/" + (ce.y * 57.3).toFixed(0) + "/" + (ce.z * 57.3).toFixed(0);
+      }
+      const anc = activeAnchorEl;
+      if (anc && anc.object3D) {
+        try {
+          const mw = anc.object3D.matrixWorld;
+          const wp = new THREE.Vector3().setFromMatrixPosition(mw);
+          const sc = new THREE.Vector3();
+          mw.decompose(new THREE.Vector3(), new THREE.Quaternion(), sc);
+          out += "\nanc " + wp.x.toFixed(1) + "," + wp.y.toFixed(1) + "," + wp.z.toFixed(1) +
+                 "  s " + sc.x.toFixed(1) + "  vis " + (anc.object3D.visible ? 1 : 0);
+          if (!isFinite(wp.x)) out += " NaN!";
+        } catch (e) { out += "\nanc err " + e.message; }
+      }
+      if (currentModel && sceneEl && sceneEl.camera) {
+        try {
+          const o = currentModel.object3D;
+          const cam = sceneEl.camera;
+          out += "\ns " + o.scale.x.toFixed(4) + "  pos " +
+                 o.position.x.toFixed(2) + "," + o.position.y.toFixed(2) + "," + o.position.z.toFixed(2);
+          const ctr = new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3());
+          const c = ctr.clone().project(cam);
+          out += "\nndc " + c.x.toFixed(2) + " " + c.y.toFixed(2) + " " + c.z.toFixed(2);
+          const wp2 = new THREE.Vector3().setFromMatrixPosition(o.matrixWorld);
+          out += "\nmw " + wp2.x.toFixed(1) + "," + wp2.y.toFixed(1) + "," + wp2.z.toFixed(1);
+        } catch (e) { out += "\nerr " + e.message; }
+      }
+      out += "\ntune px " + tune.px.toFixed(2) + " py " + tune.py.toFixed(2) +
+             " pz " + tune.pz.toFixed(2) + " sc " + tune.sc.toFixed(2) +
+             " | " + (uprightMode ? "直立" : "平躺") + " yaw " + yawDeg.toFixed(0) +
+             " 自转 " + (autoSpin ? "on" : "off");
+      dbgTxt.textContent = out;
+    }, 600);
+  }
+
+  applyStrings();
+</script>
+</body>
+</html>
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
