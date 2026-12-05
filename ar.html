@@ -235,7 +235,7 @@
 
   // ---------- 调试模式：?axes=1 显示书页锚点坐标轴 + 目标平面 ----------
   const DEBUG_AXES = params.get("axes") === "1" || params.get("debug") === "1";
-  const BUILD = "b9";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
+  const BUILD = "b10";            // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
   const AX_LEN = 0.5;              // 每根轴半长；MindAR 中目标平面宽度≈1
   const num = (k, d) => { const v = parseFloat(params.get(k)); return isNaN(v) ? d : v; };
   const tune = { px: num("px", 0), py: num("py", 0), pz: num("pz", 0), sc: num("sc", 1) };
@@ -636,7 +636,7 @@
   function buildScene() {
     const stage = $("stage");
     sceneEl = document.createElement("a-scene");
-    sceneEl.setAttribute("mindar-image", "imageTargetSrc: ./assets/targets.mind?v=2; maxTrack: 1; uiLoading: no; uiScanning: no; uiError: no; filterMinCF: 0.0005; filterBeta: 10; warmupTolerance: 2; missTolerance: 6;");
+    sceneEl.setAttribute("mindar-image", "imageTargetSrc: ./assets/targets.mind?v=2; maxTrack: 1; uiLoading: no; uiScanning: no; uiError: no; filterMinCF: 0.001; filterBeta: 1000; warmupTolerance: 2; missTolerance: 6;");
     sceneEl.setAttribute("embedded", "");
     sceneEl.setAttribute("vr-mode-ui", "enabled: false");
     sceneEl.setAttribute("device-orientation-permission-ui", "enabled: false");
@@ -655,6 +655,7 @@
       if (!el) continue;
       el.addEventListener("targetFound", () => onFound(i));
       el.addEventListener("targetLost", () => onLost(i));
+      installSmoother(el);
       if (DEBUG_AXES) el.appendChild(buildAxisHelper());
     }
 
@@ -711,8 +712,7 @@
       requestAnimationFrame(animLoop);
     }
     requestAnimationFrame(animLoop);
-    // 渲染前一刻再平滑一次：此时 MindAR 已写完本帧位姿，顺序最稳
-    sceneEl.addEventListener("renderstart", smoothAnchorPose);
+    // 位姿平滑已改为包住锚点的 updateMatrixWorld（见 installSmoother），这里不再重复处理
   }
 
   let arReadyFlag = false;
@@ -746,36 +746,61 @@
   }
 
   // ---------- 位姿平滑：把追踪器的抖动压掉 ----------
-  // MindAR 每帧把原始位姿直接写进锚点矩阵，模型贴在锚点上就跟着抖。
-  // 这里在渲染前把锚点矩阵做一次低通（位置/旋转/缩放分别插值），再交给渲染。
-  const SMOOTH_TAU = Math.max(num("smooth", 0.14), 0.02); // 时间常数：越大越稳、越迟
-  const SMOOTH_TAU_S = Math.max(SMOOTH_TAU * 3, 0.45);    // 缩放的"呼吸"更难压，单独放慢
+  // 关键坑：MindAR 在它自己的 rAF 里把原始位姿直接写进锚点矩阵，它和 three.js
+  // "计算世界矩阵"的先后顺序不稳定。上一版在 renderstart 里改矩阵，常被下一帧
+  // 的原值盖掉 / 根本没参与本帧渲染 —— 所以看起来"加了平滑却完全没用"。
+  // 现在直接包住锚点的 updateMatrixWorld：在 three 真正算世界矩阵的前一刻过滤，
+  // 无论谁先谁后都必然生效。
+  const SMOOTH_TAU = Math.max(num("smooth", params.get("still") === "1" ? 1.5 : 0.18), 0.02);
+  const SMOOTH_TAU_S = Math.max(SMOOTH_TAU * 3, 0.55); // 缩放单独放慢，压"忽大忽小"
   const _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
   const _sp = new THREE.Vector3(), _sq = new THREE.Quaternion(), _ss = new THREE.Vector3();
-  let smoothReady = false, smoothAnchor = null, smoothLast = performance.now();
+  const _rawP = new THREE.Vector3(), _rawQ = new THREE.Quaternion();
+  let smoothReady = false, smoothObj = null, smoothLast = performance.now();
+  let jitP = 0, jitR = 0;   // 原始位姿每帧变化量（EMA），诊断用
 
-  function smoothAnchorPose() {
+  function runFilter(o3) {
     const now = performance.now();
-    const dt = Math.min((now - smoothLast) / 1000, 0.1);
+    let dt = (now - smoothLast) / 1000;
     smoothLast = now;
-    const a = activeAnchorEl;
-    if (!a || !a.object3D) { smoothReady = false; smoothAnchor = null; return; }
-    if (a !== smoothAnchor) { smoothReady = false; smoothAnchor = a; }
-    const m = a.object3D.matrix;
+    if (o3 !== smoothObj) { smoothReady = false; smoothObj = o3; }
+    const m = o3.matrix;
+    if (!o3.visible) { smoothReady = false; return; }
     _p.setFromMatrixPosition(m);
     _s.setFromMatrixScale(m);
+    if (!isFinite(_p.x) || !isFinite(_s.x) || _s.x < 1e-6) { smoothReady = false; return; }
     _q.setFromRotationMatrix(m);
-    if (!isFinite(_p.x) || !isFinite(_q.w)) return;
-    if (!smoothReady) {
-      _sp.copy(_p); _sq.copy(_q); _ss.copy(_s); smoothReady = true;
-    } else {
-      const k = 1 - Math.exp(-dt / SMOOTH_TAU);
-      const ks = 1 - Math.exp(-dt / SMOOTH_TAU_S);
-      _sp.lerp(_p, k);
-      _sq.slerp(_q, k);
-      _ss.lerp(_s, ks);
+    if (!smoothReady) {                       // 刚识别到：第一帧直接用原始位姿，不做拖拽
+      _sp.copy(_p); _sq.copy(_q); _ss.copy(_s);
+      _rawP.copy(_p); _rawQ.copy(_q);
+      smoothReady = true;
+      return;
     }
+    dt = Math.min(Math.max(dt, 1 / 120), 0.1);
+    const dp = _p.distanceTo(_rawP);
+    const dr = 2 * Math.acos(Math.min(1, Math.abs(_q.dot(_rawQ)))) * 57.2958;
+    jitP = jitP * 0.85 + dp * 0.15 * 1000;
+    jitR = jitR * 0.85 + dr * 0.15;
+    _rawP.copy(_p); _rawQ.copy(_q);
+
+    const k = 1 - Math.exp(-dt / SMOOTH_TAU);
+    const ks = 1 - Math.exp(-dt / SMOOTH_TAU_S);
+    _sp.lerp(_p, k);
+    _sq.slerp(_q, k);
+    _ss.lerp(_s, ks);
     m.compose(_sp, _sq, _ss);
+    o3.matrixWorldNeedsUpdate = true;         // 不置位的话 three 会跳过重算，等于没改
+  }
+
+  function installSmoother(el) {
+    const o3 = el && el.object3D;
+    if (!o3 || o3.__stFiltered) return;
+    o3.__stFiltered = true;
+    const orig = o3.updateMatrixWorld;
+    o3.updateMatrixWorld = function (force) {
+      try { runFilter(this); } catch (e) {}
+      return orig.call(this, force);
+    };
   }
 
   // 相机迟迟不出画面时给出明确提示，而不是一直干等
@@ -990,6 +1015,7 @@
              " pz " + tune.pz.toFixed(2) + " sc " + tune.sc.toFixed(2) +
              " | " + (uprightMode ? "直立" : "平躺") + " yaw " + yawDeg.toFixed(0) +
              " 自转 " + (autoSpin ? "on" : "off");
+      out += "\ntau " + SMOOTH_TAU.toFixed(2) + "  jit p " + jitP.toFixed(2) + " r " + jitR.toFixed(1) + "°";
       dbgTxt.textContent = out;
     }, 600);
   }
