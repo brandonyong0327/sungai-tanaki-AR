@@ -235,7 +235,7 @@
 
   // ---------- 调试模式：?axes=1 显示书页锚点坐标轴 + 目标平面 ----------
   const DEBUG_AXES = params.get("axes") === "1" || params.get("debug") === "1";
-  const BUILD = "s1";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
+  const BUILD = "s2";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
   const AX_LEN = 0.5;              // 每根轴半长；MindAR 中目标平面宽度≈1
   const num = (k, d) => { const v = parseFloat(params.get(k)); return isNaN(v) ? d : v; };
   const tune = { px: num("px", 0), py: num("py", 0), pz: num("pz", 0), sc: num("sc", 1) };
@@ -420,11 +420,12 @@
   function normalizeModel(el) {
     if (!el) return;
     const obj = el.getObject3D("mesh");
-    if (!obj) return;
+    if (!obj) { logEv("norm-noobj"); return; }
     const box = modelLocalBox(obj);
-    if (box.isEmpty()) return;
+    if (box.isEmpty()) { logEv("norm-empty"); return; }
     const size = box.getSize(new THREE.Vector3());
     const ctr  = box.getCenter(new THREE.Vector3());
+    logEv("norm" + [size.x, size.y, size.z].map(v => v.toFixed(2)).join("/"));
 
     let s;
     if (uprightMode) {
@@ -543,11 +544,13 @@
 
     const pivot = document.createElement("a-entity");
     pivot.setAttribute("id", "pivot" + pageNo);
+    logEv("build" + pageNo + ":" + p.model);
 
     const m = document.createElement("a-gltf-model");
     m.setAttribute("src", p.model);
-    m.addEventListener("model-error", () => { setModelLoading(false); $("hint").textContent = "⚠️ " + T.tipMissing.replace("{n}", pageNo); });
+    m.addEventListener("model-error", () => { logEv("mErr" + pageNo); setModelLoading(false); $("hint").textContent = "⚠️ " + T.tipMissing.replace("{n}", pageNo); });
     m.addEventListener("model-loaded", () => {
+      logEv("mLoaded" + pageNo + "/kids" + (m.getObject3D("mesh") ? m.getObject3D("mesh").children.length : -1));
       setModelLoading(false);
       showBadge(pageNo);
       normalizeModel(m);
@@ -588,6 +591,7 @@
     if (!pageNo) return;
     clearTimeout(hideTimer);
     activeAnchorEl = $("anchor" + ai);
+    logEv("found" + ai + "->p" + pageNo);
     setScanHint(false);
     setViewfinder(false);          // 模型出来了，收掉四角框 + 黄线
     $("controls").classList.remove("off");
@@ -662,6 +666,7 @@
 
     sceneEl.addEventListener("arReady", () => {
       arReadyFlag = true;
+      logEv("arReady");
       const verEl = $("ver");
       if (verEl) {
         verEl.textContent = "build " + BUILD;
@@ -709,6 +714,7 @@
       }
       updatePin(now);
       hookRender();   // 渲染钩子可能因为渲染器重建而失效，这里低成本自检重挂
+      if (DIAG && now - lastDiag > 400) { lastDiag = now; writeDiag(); }
       requestAnimationFrame(animLoop);
     }
     requestAnimationFrame(animLoop);
@@ -716,6 +722,16 @@
   }
 
   let arReadyFlag = false;
+
+  // ---------- 诊断日志：事件时间线写进 DOM，便于本机读取 ----------
+  const LOGL = [];
+  function logEv(s) {
+    LOGL.push(s);
+    if (LOGL.length > 30) LOGL.shift();
+    document.documentElement.dataset.log = LOGL.join(" | ");
+  }
+  window.addEventListener("error", e => logEv("EXC:" + (e.message || "?").slice(0, 90)));
+  window.addEventListener("unhandledrejection", e => logEv("REJ:" + String(e.reason && e.reason.message || e.reason).slice(0, 90)));
 
   // ---------- 调试：锚点实际位置指示器 ----------
   const pinEl = $("pin");
@@ -766,11 +782,12 @@
     if (!a.object3D.visible) return;                 // 丢失时保持上一姿态，别闪
     if (a !== smoothAnchor) { smoothReady = false; smoothAnchor = a; }
     const m = a.object3D.matrix;
-    _p.setFromMatrixPosition(m);
-    _s.setFromMatrixScale(m);
-    if (!isFinite(_p.x) || !isFinite(_s.x) || _s.x < 1e-6) { smoothReady = false; return; }
-    _q.setFromRotationMatrix(m);
-    if (!smoothReady) {
+    // 关键：必须用 decompose。MindAR 的锚点矩阵带 ~874 的巨大缩放，
+    // setFromRotationMatrix 只适用于"纯旋转"矩阵，带缩放会解出错乱的四元数，
+    // 模型被转到侧面对准镜头 → 看起来"完全消失"（本机复现已确认）。
+    m.decompose(_p, _q, _s);
+    if (!isFinite(_p.x) || !isFinite(_q.w) || !isFinite(_s.x) || _s.x < 1e-6) { smoothReady = false; return; }
+    if (STAB_MODE === 4 || !smoothReady) {
       _sp.copy(_p); _sq.copy(_q); _ss.copy(_s); smoothReady = true;
     } else {
       const k = 1 - Math.exp(-dt / SMOOTH_TAU);
@@ -780,19 +797,47 @@
       _ss.lerp(_s, ks);
     }
     m.compose(_sp, _sq, _ss);
-    a.object3D.matrixWorldNeedsUpdate = true;        // 不置位 three 会跳过重算
+    if (STAB_MODE !== 3) a.object3D.matrixWorldNeedsUpdate = true;  // 不置位 three 会跳过重算
     smoothFrames++;
   }
 
   // 把平滑挂到"渲染前一刻"：这是唯一不会被 MindAR 覆盖的时机
-  let renderHooked = false;
+  const STAB_MODE = num("stab", 1);       // 0=不平滑 1=平滑+置位 3=平滑但不置位
+  let renderHooked = false, hookCalls = 0;
+
+  // 诊断：把关键数值写进 DOM 属性（隔离世界也能读），?diag=1 打开
+  const DIAG = num("diag", 0) === 1;
+  let lastDiag = 0;
+  function writeDiag() {
+    const a = activeAnchorEl, o = a && a.object3D;
+    const e = o ? o.matrix.elements : null;
+    const kid = a && a.children[0] && a.children[0].object3D;
+    const mdl = a && a.querySelector && a.querySelector("a-gltf-model");
+    const mo = mdl && mdl.object3D;
+    const wp = o ? [o.matrixWorld.elements[12], o.matrixWorld.elements[13], o.matrixWorld.elements[14]] : null;
+    const mws = mo ? mo.getWorldScale(new THREE.Vector3()) : null;
+    document.documentElement.dataset.diag = JSON.stringify({
+      mode: STAB_MODE, hook: renderHooked, calls: hookCalls, sf: smoothFrames,
+      anchor: a ? a.id : null,
+      vis: o ? o.visible : null,
+      t: e ? [e[12], e[13], e[14]].map(v => Number(Number(v).toFixed(3))) : null,
+      s: e ? Number(Number(e[0]).toFixed(4)) : null,
+      wp: wp ? wp.map(v => Number(Number(v).toFixed(2))) : null,
+      mws: mws ? Number(mws.x.toFixed(5)) : null,
+      kids: a ? a.children.length : 0,
+      kidVis: kid ? kid.visible : null,
+      kidS: kid ? Number(kid.scale.x.toFixed(4)) : null,
+      kidT: kid ? [kid.position.x, kid.position.y, kid.position.z].map(v => Number(v.toFixed(3))) : null
+    });
+  }
   function hookRender() {
     if (renderHooked) return;
     const r = sceneEl && sceneEl.renderer;
     if (!r || typeof r.render !== "function") return;
     const orig = r.render.bind(r);
     r.render = function (scene, cam) {
-      try { smoothAnchorPose(); } catch (e) {}
+      hookCalls++;
+      if (STAB_MODE !== 0) { try { smoothAnchorPose(); } catch (e) {} }
       return orig(scene, cam);
     };
     renderHooked = true;
