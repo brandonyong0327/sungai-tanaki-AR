@@ -124,11 +124,20 @@
 
   /* AR 画面区允许手势，别让浏览器拿去滚动 */
   #stage{touch-action:none}
+
+  /* 调试：锚点屏幕指示器（锚点跑出画面时贴边显示） */
+  #pin{position:fixed;z-index:9;display:none;width:54px;height:54px;margin:-27px 0 0 -27px;
+       border-radius:50%;border:3px solid #ff2d55;background:rgba(255,45,85,.22);
+       color:#fff;font:700 11px/1 ui-monospace,monospace;display:none;
+       align-items:center;justify-content:center;text-align:center;pointer-events:none}
+  #pin.on{display:flex}
+  #pin::after{content:'';position:absolute;inset:-14px;border-radius:50%;border:2px solid rgba(255,45,85,.45)}
 </style>
 </head>
 <body>
 
 <div id="stage"></div>
+<div id="pin"></div>
 
 <!-- 取景框 -->
 <div class="viewfinder" id="viewfinder" hidden>
@@ -521,6 +530,7 @@
     if (!pageNo || activePage !== pageNo) return;
     activePage = null;
     activeAnchorEl = null;
+    $("pin").classList.remove("on");
     audio.pause(); audio.currentTime = 0;
     showBadge(null); setModelLoading(false);
     // 书页离开镜头 0.5 秒后收起模型（短暂丢帧不会闪）
@@ -552,7 +562,7 @@
     sceneEl.innerHTML = `
       <a-light type="ambient" intensity="1.15"></a-light>
       <a-light type="directional" position="0 2 1" intensity="1.5"></a-light>
-      <a-camera></a-camera>
+      <a-camera position="0 0 0" rotation="0 0 0" look-controls="enabled: false"></a-camera>
       ${Array.from({ length: 12 }, (_, i) =>
         `<a-entity id="anchor${i}" mindar-image-target="targetIndex: ${i}"></a-entity>`).join("")}
     `;
@@ -577,6 +587,17 @@
         setTimeout(() => { if (v.paused) v.play().catch(() => {}); }, 1200);
       }
       refit();
+      // 相机必须是单位变换：MindAR 的位姿是"相机坐标系"下的，
+      // 一旦 look-controls/陀螺仪把相机转走，模型就会飘出画面
+      const camEl = sceneEl.querySelector("a-camera");
+      const resetCam = () => {
+        if (!camEl) return;
+        camEl.setAttribute("look-controls", "enabled: false");
+        camEl.setAttribute("position", "0 0 0");
+        camEl.setAttribute("rotation", "0 0 0");
+      };
+      resetCam();
+      [200, 800, 2000].forEach(t => setTimeout(resetCam, t));
       [300, 800, 1600, 2600].forEach(t => setTimeout(refit, t));
       showSheet(null);
       $("topbar").hidden = false;
@@ -593,12 +614,41 @@
       const dt = Math.min((now - lastTick) / 1000, 0.12);
       lastTick = now;
       for (let i = 0; i < mixers.length; i++) mixers[i].update(dt);
+      updatePin(now);
       requestAnimationFrame(animLoop);
     }
     requestAnimationFrame(animLoop);
   }
 
   let arReadyFlag = false;
+
+  // ---------- 调试：锚点实际位置指示器 ----------
+  const pinEl = $("pin");
+  let lastPinAt = 0;
+  function updatePin(now) {
+    if (!DEBUG_AXES) return;
+    if (now - lastPinAt < 90) return;
+    lastPinAt = now;
+    const a = activeAnchorEl, cam = sceneEl && sceneEl.camera;
+    if (!a || !cam) { pinEl.classList.remove("on"); return; }
+
+    const w = new THREE.Vector3().setFromMatrixPosition(a.object3D.matrixWorld);
+    if (!isFinite(w.x) || !isFinite(w.y) || !isFinite(w.z) || (w.x === 0 && w.y === 0 && w.z === 0)) {
+      pinEl.textContent = "0";
+      pinEl.style.left = "50%"; pinEl.style.top = "12%";
+      pinEl.classList.add("on");
+      return;
+    }
+    const p = w.clone().project(cam);
+    if (!isFinite(p.x) || !isFinite(p.y)) { pinEl.classList.remove("on"); return; }
+    const off = p.x < -1 || p.x > 1 || p.y < -1 || p.y > 1 || p.z > 1;
+    const x = Math.min(1, Math.max(0, (p.x + 1) / 2));
+    const y = Math.min(1, Math.max(0, (1 - p.y) / 2));
+    pinEl.style.left = (x * window.innerWidth) + "px";
+    pinEl.style.top = (y * window.innerHeight) + "px";
+    pinEl.textContent = off ? "→" : "A";
+    pinEl.classList.add("on");
+  }
 
   // 相机迟迟不出画面时给出明确提示，而不是一直干等
   function watchCamera() {
@@ -731,7 +781,27 @@
       const sys = sceneEl && sceneEl.systems["mindar-image-system"];
       const v = sys && sys.video;
       let out = "found " + (activePage || "-") + "  video " + (v ? v.videoWidth + "x" + v.videoHeight : "-");
-      out += "\nax " + (DEBUG_AXES ? "on (X红 Y绿 Z蓝, 青=目标平面)" : "off");
+      if (sceneEl && sceneEl.camera) {
+        const cam = sceneEl.camera;
+        out += "\ncam fov " + cam.fov.toFixed(0) + " asp " + cam.aspect.toFixed(2) +
+               " near " + cam.near.toFixed(3) + " far " + cam.far.toFixed(0);
+        const cp = new THREE.Vector3().setFromMatrixPosition(cam.matrixWorld);
+        const ce = new THREE.Euler().setFromRotationMatrix(cam.matrixWorld, "YXZ");
+        out += "  cp " + cp.x.toFixed(1) + "," + cp.y.toFixed(1) + "," + cp.z.toFixed(1) +
+               " cr " + (ce.x * 57.3).toFixed(0) + "/" + (ce.y * 57.3).toFixed(0) + "/" + (ce.z * 57.3).toFixed(0);
+      }
+      const anc = activeAnchorEl;
+      if (anc && anc.object3D) {
+        try {
+          const mw = anc.object3D.matrixWorld;
+          const wp = new THREE.Vector3().setFromMatrixPosition(mw);
+          const sc = new THREE.Vector3();
+          mw.decompose(new THREE.Vector3(), new THREE.Quaternion(), sc);
+          out += "\nanc " + wp.x.toFixed(1) + "," + wp.y.toFixed(1) + "," + wp.z.toFixed(1) +
+                 "  s " + sc.x.toFixed(1) + "  vis " + (anc.object3D.visible ? 1 : 0);
+          if (!isFinite(wp.x)) out += " NaN!";
+        } catch (e) { out += "\nanc err " + e.message; }
+      }
       if (currentModel && sceneEl && sceneEl.camera) {
         try {
           const o = currentModel.object3D;
@@ -741,6 +811,8 @@
           const ctr = new THREE.Box3().setFromObject(o).getCenter(new THREE.Vector3());
           const c = ctr.clone().project(cam);
           out += "\nndc " + c.x.toFixed(2) + " " + c.y.toFixed(2) + " " + c.z.toFixed(2);
+          const wp2 = new THREE.Vector3().setFromMatrixPosition(o.matrixWorld);
+          out += "\nmw " + wp2.x.toFixed(1) + "," + wp2.y.toFixed(1) + "," + wp2.z.toFixed(1);
         } catch (e) { out += "\nerr " + e.message; }
       }
       out += "\ntune px " + tune.px.toFixed(2) + " py " + tune.py.toFixed(2) +
