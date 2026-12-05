@@ -235,7 +235,7 @@
 
   // ---------- 调试模式：?axes=1 显示书页锚点坐标轴 + 目标平面 ----------
   const DEBUG_AXES = params.get("axes") === "1" || params.get("debug") === "1";
-  const BUILD = "s3";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
+  const BUILD = "s4";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
   const AX_LEN = 0.5;              // 每根轴半长；MindAR 中目标平面宽度≈1
   const num = (k, d) => { const v = parseFloat(params.get(k)); return isNaN(v) ? d : v; };
   const tune = { px: num("px", 0), py: num("py", 0), pz: num("pz", 0), sc: num("sc", 1) };
@@ -385,7 +385,9 @@
   const AR_MAX_HEIGHT  = 1.4;          // 立起来后高度上限（页宽 = 1 个单位）
   const Z_LIFT = 0.003;                // 贴页时抬一点点，避免和纸面 z-fighting
   let uprightMode = true;              // true=立在页面上（3D 书）；false=平躺在页面上
-  let yawDeg = 0;                      // 绕页面法线转（单指拖动 / 调试按钮）
+  let yawDeg = 0;                      // 绕页面法线转（单指左右拖动 / 自转）
+  let pitchDeg = 0;                    // 上下看模型的角度（单指上下拖动，绕页面横轴）
+  const PITCH_LIMIT = 70;              // 俯仰上限，防止翻过去看不见
   let autoSpin = true;                 // 自动旋转
   const SPIN_DPS = 10;                 // 自转速度：度/秒
   let spinHoldUntil = 0;               // 手势操作后暂停自转的时间点
@@ -397,13 +399,15 @@
       if (typeof s.upright === "boolean") uprightMode = s.upright;
       if (typeof s.spin === "boolean") autoSpin = s.spin;
       if (isFinite(s.yaw)) yawDeg = s.yaw;
+      if (isFinite(s.pitch)) pitchDeg = s.pitch;
       if (isFinite(s.sc) && s.sc > 0) tune.sc = s.sc;
     } catch (e) {}
     if (params.get("spin") === "0") autoSpin = false;
+    if (params.has("pitch") && isFinite(+params.get("pitch"))) pitchDeg = Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, +params.get("pitch")));
   }
   function savePose() {
     try {
-      localStorage.setItem("st_ar_pose", JSON.stringify({ upright: uprightMode, yaw: yawDeg, sc: tune.sc, spin: autoSpin }));
+      localStorage.setItem("st_ar_pose", JSON.stringify({ upright: uprightMode, yaw: yawDeg, pitch: pitchDeg, sc: tune.sc, spin: autoSpin }));
     } catch (e) {}
   }
   loadPose();
@@ -464,7 +468,18 @@
         z: Z_LIFT + tune.pz
       });
     }
-    if (currentPivot) currentPivot.setAttribute("rotation", { x: 0, y: 0, z: yawDeg });
+    if (currentPivot) {
+      // pivot 承担两件事：绕页面法线的旋转(yaw) + 上下看的俯仰(pitch)。
+      // 俯仰是绕模型自身中心转，所以要同时补偿 pivot 位移，否则模型会像杠杆一样甩出书页。
+      const th = pitchDeg * Math.PI / 180;
+      const hC = Z_LIFT + (uprightMode ? (size.y * s) / 2 : 0);
+      currentPivot.setAttribute("rotation", { x: pitchDeg, y: 0, z: yawDeg });
+      currentPivot.setAttribute("position", {
+        x: 0,
+        y: hC * Math.sin(th),
+        z: hC * (1 - Math.cos(th))
+      });
+    }
   }
 
   // ---------- 调试坐标轴：锚点原点 + X/Y/Z 三根线 + 目标平面 ----------
@@ -720,7 +735,7 @@
       // 自动旋转：绕页面法线慢慢转；手指在操作时让位给手势
       if (autoSpin && currentPivot && performance.now() > spinHoldUntil) {
         yawDeg = (yawDeg + dt * SPIN_DPS) % 360;
-        currentPivot.setAttribute("rotation", { x: 0, y: 0, z: yawDeg });
+        currentPivot.setAttribute("rotation", { x: pitchDeg, y: 0, z: yawDeg });
       }
       updatePin(now);
       hookRender();   // 渲染钩子可能因为渲染器重建而失效，这里低成本自检重挂
@@ -828,7 +843,7 @@
     const mws = mo ? mo.getWorldScale(new THREE.Vector3()) : null;
     document.documentElement.dataset.diag = JSON.stringify({
       mode: STAB_MODE, hook: renderHooked, calls: hookCalls, sf: smoothFrames,
-      sc: Number(tune.sc.toFixed(3)), py: Number(tune.py.toFixed(3)), pz: Number(tune.pz.toFixed(3)), yaw: Number(yawDeg.toFixed(1)),
+      sc: Number(tune.sc.toFixed(3)), py: Number(tune.py.toFixed(3)), pz: Number(tune.pz.toFixed(3)), yaw: Number(yawDeg.toFixed(1)), pitch: Number(pitchDeg.toFixed(1)),
       anchor: a ? a.id : null,
       vis: o ? o.visible : null,
       t: e ? [e[12], e[13], e[14]].map(v => Number(Number(v).toFixed(3))) : null,
@@ -952,17 +967,16 @@
   const twoDist = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
   const isUI = (t) => t && t.closest && t.closest("#dbg, button, a, #topbar, #controls, #bottomBar, .sheet, .hint");
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-  const PY_LIMIT = 0.9;      // 上下移动范围（页宽 = 1 个单位）
   const SC_MIN = 0.3, SC_MAX = 3;
 
   function beginDrag(x, y) {
-    drag = { x0: x, y0: y, yaw0: yawDeg, py0: tune.py };
+    drag = { x0: x, y0: y, yaw0: yawDeg, pitch0: pitchDeg };
     spinHoldUntil = performance.now() + 2500;
   }
   function moveDrag(x, y) {
     if (!drag) return;
-    yawDeg = drag.yaw0 + (x - drag.x0) * 0.5;
-    tune.py = clamp(drag.py0 - (y - drag.y0) * 0.0022, -PY_LIMIT, PY_LIMIT);
+    yawDeg = drag.yaw0 + (x - drag.x0) * 0.5;                                   // 左右：转圈
+    pitchDeg = clamp(drag.pitch0 - (y - drag.y0) * 0.4, -PITCH_LIMIT, PITCH_LIMIT); // 上下：俯仰看角度
     applyPose();
     spinHoldUntil = performance.now() + 2500;
   }
