@@ -235,7 +235,7 @@
 
   // ---------- 调试模式：?axes=1 显示书页锚点坐标轴 + 目标平面 ----------
   const DEBUG_AXES = params.get("axes") === "1" || params.get("debug") === "1";
-  const BUILD = "s29";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
+  const BUILD = "s30";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
   const AX_LEN = 0.5;              // 每根轴半长；MindAR 中目标平面宽度≈1
   const num = (k, d) => { const v = parseFloat(params.get(k)); return isNaN(v) ? d : v; };
   const tune = { px: num("px", 0), py: num("py", 0), pz: num("pz", 0), sc: num("sc", 1) };
@@ -415,6 +415,7 @@
   const SWAY_AMP = num("amp", 28);     // 摆动幅度（度）
   const SWAY_SPEED = num("swayspd", 0.55); // 摆动快慢（弧度/秒，越小越慢）
   let SPIN_MODE = params.get("spin") === "sway" ? "sway" : "full";  // 默认整圈自转；?spin=sway 改小幅摆动
+  const SPIN_DIR = params.get("dir") === "ccw" ? -1 : 1;           // 1=顺时针（默认），-1=逆时针
   let spinOffset = 0;                  // 自转/摆动的临时偏角，和"这一页的正朝向"分开存
   let spinT = 0;
   const SETTLE_MS = 700;               // 每页一出现先定格在"你选的角度" 0.7 秒，然后才从这个角度开始转
@@ -430,7 +431,7 @@
     try {
       const s = JSON.parse(localStorage.getItem(POSE_KEY) || "{}");
       if (typeof s.upright === "boolean") uprightMode = s.upright;
-      if (typeof s.spin === "boolean") autoSpin = s.spin;
+      // 自转一律开启（不读存档里的开关），要关用 ?spin=0
       if (isFinite(s.sc) && s.sc > 0) tune.sc = s.sc;
       if (isFinite(s.px)) tune.px = s.px;
       if (isFinite(s.py)) tune.py = s.py;
@@ -453,13 +454,13 @@
       localStorage.setItem(POSE_KEY, JSON.stringify({ upright: uprightMode, spin: autoSpin, sc: tune.sc, px: tune.px, py: tune.py, pz: tune.pz, pages: pageDelta }));
     } catch (e) {}
   }
-  // 切到某一页时，把这一页自己的角度取出来（没调过 = 90°/0°）
+  // 切到某一页时，一律回到"最初朝向"（90°/0°，也就是你截图里那个朝向），不从存档读角度
   function usePageAngle(n) {
     currentPage = n;
-    const d = pageDelta[n] || {};
-    yawDeg = (params.has("yaw") && isFinite(+params.get("yaw"))) ? +params.get("yaw") : DEFAULT_YAW + (isFinite(d.y) ? d.y : 0);
-    pitchDeg = (params.has("pitch") && isFinite(+params.get("pitch"))) ? Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, +params.get("pitch"))) : (isFinite(d.p) ? d.p : 0);
-    // 新的一页：先定格在这个正朝向，1.2 秒后才开始摆动/自转
+    const d = pageDelta[n] || {}; void d;
+    yawDeg = (params.has("yaw") && isFinite(+params.get("yaw"))) ? +params.get("yaw") : DEFAULT_YAW;
+    pitchDeg = (params.has("pitch") && isFinite(+params.get("pitch"))) ? Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, +params.get("pitch"))) : 0;
+    // 新的一页：先定格在最初朝向，0.7 秒后才开始顺时针转
     spinOffset = 0; spinT = 0;
     spinHoldUntil = performance.now() + SETTLE_MS;
     applyPose();
@@ -870,7 +871,9 @@
       // spinOffset 独立于 yawDeg：转动不会污染"这一页的正朝向"，也不会被存进存档
       if (autoSpin && currentPivot && performance.now() > spinHoldUntil) {
         if (SPIN_MODE === "full") {
-          spinOffset = (spinOffset + dt * SPIN_DPS) % 360;
+          // 顺时针（俯视看表盘方向）：绕页面法线负向转；?dir=ccw 可反过来
+          spinOffset -= dt * SPIN_DPS * SPIN_DIR;
+          if (spinOffset < 0) spinOffset += 360;
         } else {
           spinT += dt;
           spinOffset = SWAY_AMP * Math.sin(spinT * SWAY_SPEED);
