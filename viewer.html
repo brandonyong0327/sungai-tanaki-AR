@@ -13,6 +13,8 @@
   #fallback{position:fixed;inset:0;z-index:-2;background:radial-gradient(circle at 50% 26%,#1c3a28,#0e2318 70%)}
   #camFeed{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:-1;display:none;background:#000}
   #camFeed.mirror{transform:scaleX(-1)}
+  /* 换镜头时用来预热新画面的隐形视频，不参与布局 */
+  #camPre{position:fixed;left:-2px;top:-2px;width:1px;height:1px;opacity:0;pointer-events:none;z-index:-1}
   body.cam-on #fallback{display:none}
   body.cam-on #title,body.cam-on #sub{text-shadow:0 1px 6px rgba(0,0,0,.85),0 0 18px rgba(0,0,0,.55)}
   body.cam-on .pill{background:rgba(12,30,20,.86)}
@@ -76,6 +78,7 @@
 <body>
   <div id="fallback"></div>
   <video id="camFeed" autoplay muted playsinline></video>
+  <video id="camPre" autoplay muted playsinline></video>
   <div id="hud">
     <a class="pill" id="homeBtn" href="ar.html" aria-label="back" style="display:none">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
@@ -475,8 +478,9 @@
 
     /* ---------------- 相机透视：视频做背景 + 透明画布 ---------------- */
     const camFeed    = document.getElementById("camFeed");
+    const camPre     = document.getElementById("camPre");
     const camFlipBtn = document.getElementById("camFlip");
-    let camStream = null, camOn = false;
+    let camStream = null, camOn = false, camBusy = false;
     let camFacing = params.get("facing") === "user" ? "user" : "environment";
     const wantCam = params.get("cam") !== "0";        // ?cam=0 可关闭相机透视
 
@@ -486,8 +490,43 @@
       camFlipBtn.style.display = camOn ? "" : "none";   // 相机可用时才显示切换键
     }
 
+    function killStream(s) {
+      if (!s) return;
+      s.getTracks().forEach(t => { try { t.stop(); } catch (_) {} });
+    }
+
+    function openStream(facing) {
+      if (!wantCam || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return Promise.resolve(null);
+      return navigator.mediaDevices.getUserMedia({
+        audio: false,
+        video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } }
+      }).catch(() => null);
+    }
+
+    // 新画面先在隐形 video 里播起来，就绪后再换到前台，避免中间那一下黑屏
+    function warmStream(v, s) {
+      return new Promise(res => {
+        let done = false;
+        const fin = () => { if (done) return; done = true; clearTimeout(timer); res(); };
+        const timer = setTimeout(fin, 1200);
+        v.onloadeddata = fin;
+        v.srcObject = s;
+        v.play().then(fin).catch(fin);
+        if (v.readyState >= 2) fin();
+      });
+    }
+
+    function mountStream(s) {
+      camStream = s;
+      camFeed.srcObject = s;
+      camFeed.style.display = "block";
+      camOn = true;
+      paintCamState();
+      camFeed.play().catch(() => {});
+    }
+
     function stopCam() {
-      if (camStream) { camStream.getTracks().forEach(t => { try { t.stop(); } catch (_) {} }); camStream = null; }
+      killStream(camStream); camStream = null;
       camFeed.srcObject = null;
       camFeed.style.display = "none";
       camOn = false;
@@ -495,34 +534,34 @@
     }
 
     async function startCam() {
-      stopCam();
-      if (!wantCam || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return false;
-      try {
-        const s = await navigator.mediaDevices.getUserMedia({
-          audio: false,
-          video: { facingMode: { ideal: camFacing }, width: { ideal: 1280 }, height: { ideal: 720 } }
-        });
-        camStream = s;
-        camFeed.srcObject = s;
-        camFeed.style.display = "block";
-        camOn = true;
-        paintCamState();
-        await camFeed.play().catch(() => {});
-        return true;
-      } catch (e) {
-        stopCam();          // 拒绝授权 / 无摄像头 / 非 HTTPS：保留深绿兜底背景
-        return false;
-      }
+      const s = await openStream(camFacing);
+      if (!s) { stopCam(); return false; }   // 拒绝授权 / 无摄像头 / 非 HTTPS：保留深绿兜底背景
+      mountStream(s);
+      return true;
     }
 
-    // 前置 ↔ 后置切换；切不过去就退回原来的摄像头
+    // 前置 ↔ 后置切换：不熄屏、不关 cam-on，旧流延后停，切不过去就退回原来的镜头
     camFlipBtn.onclick = async () => {
-      const prevFacing = camFacing;
-      camFacing = camFacing === "environment" ? "user" : "environment";
+      if (camBusy) return;
+      camBusy = true;
       camFlipBtn.style.opacity = ".55";
-      let ok = await startCam();
-      if (!ok) { camFacing = prevFacing; ok = await startCam(); }
+
+      const prevFacing = camFacing;
+      const old = camStream;
+      let facing = camFacing === "environment" ? "user" : "environment";
+      let s = await openStream(facing);
+      if (!s) { facing = prevFacing; s = await openStream(facing); }   // 只有一个镜头时退回
+
+      if (s) {
+        camFacing = facing;
+        await warmStream(camPre, s);
+        camPre.srcObject = null;
+        mountStream(s);
+        if (old && old !== s) setTimeout(() => killStream(old), 450);   // 旧流等新画面稳住再关
+      }
+
       camFlipBtn.style.opacity = "";
+      camBusy = false;
     };
 
     startCam();
