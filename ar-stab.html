@@ -235,7 +235,7 @@
 
   // ---------- 调试模式：?axes=1 显示书页锚点坐标轴 + 目标平面 ----------
   const DEBUG_AXES = params.get("axes") === "1" || params.get("debug") === "1";
-  const BUILD = "s20";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
+  const BUILD = "s25";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
   const AX_LEN = 0.5;              // 每根轴半长；MindAR 中目标平面宽度≈1
   const num = (k, d) => { const v = parseFloat(params.get(k)); return isNaN(v) ? d : v; };
   const tune = { px: num("px", 0), py: num("py", 0), pz: num("pz", 0), sc: num("sc", 1) };
@@ -359,14 +359,31 @@
       fetch(u, { cache: "force-cache" }).catch(() => {}).finally(() => setTimeout(next, 120));
     })();
   }
-  // 相机就绪后分批把 GLB 抓进浏览器缓存，减少扫到页面后的模型等待；不阻塞识别。
+  // 模型预取：并发 2 路、不设人工间隔，抓完整个 body 才会真正进缓存（否则只建连接不落地）
+  const PF = { done: new Set(), inflight: new Map(), queue: [], active: 0, MAX: 2, started: false, held: false };
+  function pfFetch(url, prio) {
+    if (!url || PF.done.has(url) || PF.inflight.has(url)) return;
+    PF.active++;
+    const p = fetch(url, { cache: "force-cache", priority: prio || "auto" })
+      .then(r => r.blob())                       // 读完 body，确保写进 HTTP 缓存
+      .then(() => PF.done.add(url))
+      .catch(() => {})
+      .finally(() => { PF.inflight.delete(url); PF.active = Math.max(0, PF.active - 1); pfPump(); });
+    PF.inflight.set(url, p);
+  }
+  function pfPump() {
+    if (PF.held) return;                        // 有模型正在被真正加载：先让路
+    while (PF.active < PF.MAX && PF.queue.length) pfFetch(PF.queue.shift(), "low");
+  }
+  // 扫描到某页、正在下载它的模型时，暂停后台预取，把带宽全留给这一页
+  function pfHold() { PF.held = true; }
+  function pfRelease() { PF.held = false; pfPump(); }
   function prefetchModels() {
-    const list = CONFIG.pages.map(p => p.model).filter(Boolean);
-    let i = 0;
-    (function next() {
-      if (i >= list.length || document.hidden) return;
-      fetch(list[i++], { cache: "force-cache", priority: "low" }).catch(() => {}).finally(() => setTimeout(next, 450));
-    })();
+    if (!PF.started) {
+      PF.started = true;
+      PF.queue = CONFIG.pages.map(p => p.model).filter(Boolean).filter(u => !PF.done.has(u));
+    }
+    pfPump();
   }
 
   function updatePlayUI() {
@@ -649,8 +666,10 @@
 
     const m = document.createElement("a-gltf-model");
     m.setAttribute("src", p.model);
-    m.addEventListener("model-error", () => { logEv("mErr" + pageNo); setModelLoading(false); $("hint").textContent = "⚠️ " + T.tipMissing.replace("{n}", pageNo); });
+    pfHold();                              // 这一页正在实打实下载，后台预取先停手
+    m.addEventListener("model-error", () => { pfRelease(); logEv("mErr" + pageNo); setModelLoading(false); $("hint").textContent = "⚠️ " + T.tipMissing.replace("{n}", pageNo); });
     m.addEventListener("model-loaded", () => {
+      pfRelease();
       logEv("mLoaded" + pageNo + "/kids" + (m.getObject3D("mesh") ? m.getObject3D("mesh").children.length : -1));
       setModelLoading(false);
       showBadge(pageNo);
@@ -701,6 +720,7 @@
       activePage = pageNo;
       showBadge(pageNo);
       if (currentPivot) currentPivot.setAttribute("visible", true);
+      resumeSamePageAudio(pageNo);                // 重扫同一页：旁白接着播，不从头、不静音
       return;
     }
     activePage = pageNo;
@@ -711,13 +731,24 @@
     hideModels(pageNo);
     if (currentPivot) currentPivot.setAttribute("visible", true);
   }
+  // 重扫同一页：如果旁白本来就该在播，就接着播（不回到开头）；已经播完的从头再来一遍
+  function resumeSamePageAudio(pageNo) {
+    const p = CONFIG.pages[pageNo - 1];
+    const src = p && p.audio[lang];
+    if (!src) return;
+    if (!wantPlay) return;                       // 用户自己按了暂停，别擅自恢复
+    if (audio.getAttribute("src") !== src || audio.ended) { playNarration(pageNo); return; }
+    if (audio.paused) { audio.play().catch(() => {}); updatePlayUI(); }
+  }
+
   function onLost(ai) {
     const pageNo = CONFIG.targetMap[ai];
     if (!pageNo || activePage !== pageNo) return;
     activePage = null;
     activeAnchorEl = null;
     $("pin").classList.remove("on");
-    audio.pause(); audio.currentTime = 0;
+    // 只暂停、不清零：书页晃出画面再扫回来，旁白从原位置继续
+    if (wantPlay) audio.pause();
     showBadge(null); setModelLoading(false);
     // 书页离开镜头 0.5 秒后收起模型（短暂丢帧不会闪）
     clearTimeout(hideTimer);
@@ -746,6 +777,8 @@
     sceneEl.setAttribute("vr-mode-ui", "enabled: false");
     sceneEl.setAttribute("device-orientation-permission-ui", "enabled: false");
     sceneEl.setAttribute("renderer", "colorManagement: true; antialias: true; physicallyCorrectLights: true");
+    // Draco 解码器放本地，免得再去 gstatic 拉一遍（也保证离线包能用）
+    sceneEl.setAttribute("gltf-model", "dracoDecoderPath: ./vendor/draco/");
     sceneEl.innerHTML = `
       <a-light type="ambient" intensity="1.15"></a-light>
       <a-light type="directional" position="0 2 1" intensity="1.5"></a-light>
@@ -798,7 +831,7 @@
       setViewfinder(true);
       setScanHint(true);
       prefetchAudio();            // 相机一就绪就把旁白抓进缓存
-      setTimeout(prefetchModels, 1800);
+      prefetchModels();           // 模型预取立刻开始（原来是等 1.8s，白等）
     });
     sceneEl.addEventListener("arError", showError);
 
@@ -870,6 +903,10 @@
   // 同一实验下这种写法的每帧位移从 4.90mm 降到 0.82mm。
   const SMOOTH_TAU = Math.max(num("smooth", 0.22), 0.02); // 时间常数：越大越稳、越迟
   const SMOOTH_TAU_S = Math.max(SMOOTH_TAU * 3, 0.45);    // 缩放的"呼吸"更难压，单独放慢
+  // 运动自适应：人几乎不动 → 照旧重度平滑（压抖）；一旦走动/晃动 → 立刻收紧，模型钉在页面上，
+  // 不会"跟着人一起飘"。dband=速度死区(每秒相对位移)，again=超过死区后的收紧强度。
+  const ADAPT_DBAND = Math.max(num("dband", 0.25), 0);
+  const ADAPT_GAIN = Math.max(num("again", 18), 0);
   const _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
   const _sp = new THREE.Vector3(), _sq = new THREE.Quaternion(), _ss = new THREE.Vector3();
   let smoothReady = false, smoothAnchor = null, smoothLast = performance.now(), smoothFrames = 0;
@@ -891,8 +928,14 @@
     if (STAB_MODE === 4 || !smoothReady) {
       _sp.copy(_p); _sq.copy(_q); _ss.copy(_s); smoothReady = true;
     } else {
-      const k = 1 - Math.exp(-dt / SMOOTH_TAU);
-      const ks = 1 - Math.exp(-dt / SMOOTH_TAU_S);
+      // 用"每秒相对位移"判断人在不在动：静止时噪声量级很小，走动时大一个数量级
+      const dist = Math.max(_sp.length(), 1e-6);
+      const vel = _p.distanceTo(_sp) / (dt * dist);
+      let tauEff = SMOOTH_TAU;
+      if (vel > ADAPT_DBAND) tauEff = SMOOTH_TAU / (1 + (vel - ADAPT_DBAND) * ADAPT_GAIN);
+      tauEff = Math.max(tauEff, 0.03);       // 再快也留一点点底噪过滤
+      const k = vel > 3 ? 1 : (1 - Math.exp(-dt / tauEff));   // 大跳变（重新识别/瞬移）直接贴合
+      const ks = 1 - Math.exp(-dt / Math.max(tauEff * 3, 0.12));
       _sp.lerp(_p, k);
       _sq.slerp(_q, k);
       _ss.lerp(_s, ks);
@@ -1235,9 +1278,19 @@
   }
 
   applyStrings();
+
+  // 一进页面（还没点开始）就在后台把 12 页模型抓进缓存：
+  // 低优先级 + 2 路并发，不挡页面本身资源；点开始后扫到哪页，基本已经躺在缓存里。
+  prefetchModels();
 </script>
 </body>
 </html>
+
+
+
+
+
+
 
 
 
