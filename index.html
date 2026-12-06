@@ -1260,6 +1260,24 @@
       var seen = {}, list = [], active = 0, MAX = 2, i = 0;
       urls.forEach(function (u) { if (!seen[u]) { seen[u] = 1; list.push(u); } });
 
+      // 可见进度：右下角一个小胶囊，能直接看到"12 个模型下了几个"，下完自己消失
+      var doneN = 0, chip = null;
+      try {
+        chip = document.createElement("div");
+        chip.style.cssText = "position:fixed;right:12px;bottom:12px;z-index:80;padding:7px 12px;border-radius:999px;" +
+          "background:rgba(18,20,18,.78);color:#e7d8a6;font:600 12px/1.1 system-ui,-apple-system,sans-serif;" +
+          "letter-spacing:.03em;border:1px solid rgba(231,216,166,.28);opacity:0;transition:opacity .35s;pointer-events:none";
+        chip.textContent = "3D 0/" + list.length;
+        document.body.appendChild(chip);
+        requestAnimationFrame(function () { chip.style.opacity = "1"; });
+      } catch (e) { chip = null; }
+      function tick() {
+        if (!chip) return;
+        doneN++;
+        chip.textContent = doneN >= list.length ? "3D 就绪" : "3D " + doneN + "/" + list.length;
+        if (doneN >= list.length) setTimeout(function () { chip.style.opacity = "0"; }, 2200);
+      }
+
       function pump() {
         while (active < MAX && i < list.length) {
           var u = list[i++];
@@ -1267,7 +1285,7 @@
           fetch(u, { cache: "force-cache", priority: "low" })
             .then(function (r) { return r.blob(); })   // 读完 body 才真正落缓存
             .catch(function () {})
-            .then(function () { active--; pump(); });
+            .then(function () { active--; tick(); pump(); });
         }
       }
       function start() { pump(); }
