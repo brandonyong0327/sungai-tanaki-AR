@@ -74,7 +74,7 @@
     <a-entity id="turntable">
       <a-gltf-model id="model" position="0 0.24 0" scale="0.55 0.55 0.55"></a-gltf-model>
     </a-entity>
-    <a-camera id="cam" position="0 0.6 5" fov="50"
+    <a-camera id="cam" position="0 0.6 5" fov="30"
               look-controls="enabled: false; magicWindowTrackingEnabled: false; touchEnabled: false; mouseEnabled: false"
               wasd-controls-enabled="false"></a-camera>
   </a-scene>
@@ -121,7 +121,7 @@
       const b = document.createElement("button");
       b.className = "pill" + (L.code === lang ? " on" : "");
       b.textContent = L.label;
-      b.onclick = () => { localStorage.setItem("lang", L.code); location.href = "viewer.html?page=" + page + "&lang=" + L.code; };
+      b.onclick = () => { localStorage.setItem("lang", L.code); location.href = "viewer.html?page=" + page + "&lang=" + L.code + "&v=10"; };
       langbar.appendChild(b);
     });
 
@@ -149,10 +149,12 @@
     /* ---------------- 镜头：固定机位 + 绕模型 orbit + 捏合缩放 ---------------- */
     const camEl    = document.getElementById("cam");
     const turntable = document.getElementById("turntable");
-    const orbit = { tx: 0, ty: 0.4, tz: 0, dist: 3.5, min: 1.2, max: 14, az: 0, el: 45 };
+    const orbit = { tx: 0, ty: 0.4, tz: 0, dist: 3.5, min: 1.2, max: 14, az: 0, el: 0 };
     let camReady = false, userZoom = false;
     let baseDist = 3.5;            // 每页适配后的“原始镜头”距离
-    const HOME_EL = 45;            // 原始镜头俯角
+    // 原始镜头：0° = 平视（视线与地面平行，和 AR 那边的 45° 俯视区分开）
+    // 想看俯一点：?el=15 / ?el=30；长焦压缩透视（fov 30）让画面更接近平行投影
+    const HOME_EL = params.has("el") && isFinite(+params.get("el")) ? +params.get("el") : 6;
     let returning = false;         // 是否正在回到原始镜头
 
     const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
@@ -202,7 +204,7 @@
       const hfov = 2 * Math.atan(Math.tan(vfov / 2) * aspect);
       const dW = halfW / Math.tan(hfov / 2);
       const dH = halfH / Math.tan(vfov / 2);
-      let final = (Math.max(dW, dH) + halfD * 0.9) * (isChar ? 1.5 : 1.16);
+      let final = (Math.max(dW, dH) + halfD * (isChar ? 0.9 : 0.75)) * (isChar ? 1.5 : 1.12);
       if (!isFinite(final) || final <= 0) final = 4;
       final = clamp(final, 0.6, 40);
 
