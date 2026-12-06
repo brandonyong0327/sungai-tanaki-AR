@@ -1251,7 +1251,7 @@
   // 这样点进 AR 页时不用再从零下载。2 路并发 + low 优先级，不抢首页自身图片的带宽。
   (function () {
     try {
-      if (!window.CONFIG || !CONFIG.pages) return;
+      if (typeof CONFIG === "undefined" || !CONFIG.pages) return;
       var models = CONFIG.pages.map(function (p) { return p.model; }).filter(Boolean);
       // 前两页先下（最常演示），识别文件排在第三，其余模型随后
       var urls = models.slice(0, 2)
