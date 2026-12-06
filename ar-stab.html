@@ -235,7 +235,7 @@
 
   // ---------- 调试模式：?axes=1 显示书页锚点坐标轴 + 目标平面 ----------
   const DEBUG_AXES = params.get("axes") === "1" || params.get("debug") === "1";
-  const BUILD = "s5";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
+  const BUILD = "s7";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
   const AX_LEN = 0.5;              // 每根轴半长；MindAR 中目标平面宽度≈1
   const num = (k, d) => { const v = parseFloat(params.get(k)); return isNaN(v) ? d : v; };
   const tune = { px: num("px", 0), py: num("py", 0), pz: num("pz", 0), sc: num("sc", 1) };
@@ -388,13 +388,13 @@
   let yawDeg = 0;                      // 绕页面法线转（单指左右拖动 / 自转）
   let pitchDeg = 0;                    // 上下看模型的角度（单指上下拖动，绕页面横轴）
   const PITCH_LIMIT = 70;              // 俯仰上限，防止翻过去看不见
-  let autoSpin = false;                // 自转默认关闭：转起来在斜视角下会看着往左/右歪
+  let autoSpin = true;                 // 自转默认开启（?spin=0 可关）
   const SPIN_DPS = 10;                 // 自转速度：度/秒
   let spinHoldUntil = 0;               // 手势操作后暂停自转的时间点
 
   // 姿态存本地：调好一次，刷新和换页都不用重来
   // v4：默认"立着、不自转、正对书页"，旧存档（会带着偏转角）不能覆盖
-  const POSE_KEY = "st_ar_pose_v4";
+  const POSE_KEY = "st_ar_pose_v6";
   function loadPose() {
     try {
       const s = JSON.parse(localStorage.getItem(POSE_KEY) || "{}");
@@ -451,7 +451,9 @@
     if (uprightMode) {
       // 先按"占地面积"贴满页宽，再压一下高度，避免个别模型高得像柱子
       s = (AR_TARGET_SIZE * tune.sc) / Math.max(size.x, size.z, 1e-6);
-      if (size.y * s > AR_MAX_HEIGHT) s = AR_MAX_HEIGHT / Math.max(size.y, 1e-6);
+      // 高度上限也跟着缩放走，否则放大到一定程度就被这一行卡死，表现为"再放大不动了"
+      const hCap = AR_MAX_HEIGHT * Math.max(tune.sc, 1);
+      if (size.y * s > hCap) s = hCap / Math.max(size.y, 1e-6);
     } else {
       s = (AR_TARGET_SIZE * tune.sc) / Math.max(size.x, size.y, size.z, 1e-6);
     }
@@ -973,7 +975,7 @@
   const twoDist = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
   const isUI = (t) => t && t.closest && t.closest("#dbg, button, a, #topbar, #controls, #bottomBar, .sheet, .hint");
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-  const SC_MIN = 0.3, SC_MAX = 3;
+  const SC_MIN = 0.15, SC_MAX = 6;     // 缩放范围：最小 0.15 倍，最大 6 倍（原来 0.3~3 太小）
 
   function beginDrag(x, y) {
     drag = { x0: x, y0: y, yaw0: yawDeg, pitch0: pitchDeg };
