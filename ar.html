@@ -235,7 +235,7 @@
 
   // ---------- 调试模式：?axes=1 显示书页锚点坐标轴 + 目标平面 ----------
   const DEBUG_AXES = params.get("axes") === "1" || params.get("debug") === "1";
-  const BUILD = "b11";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
+  const BUILD = "b12";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
   const AX_LEN = 0.5;              // 每根轴半长；MindAR 中目标平面宽度≈1
   const num = (k, d) => { const v = parseFloat(params.get(k)); return isNaN(v) ? d : v; };
   const tune = { px: num("px", 0), py: num("py", 0), pz: num("pz", 0), sc: num("sc", 1) };
@@ -359,14 +359,27 @@
       fetch(u, { cache: "force-cache" }).catch(() => {}).finally(() => setTimeout(next, 120));
     })();
   }
-  // 相机就绪后分批把 GLB 抓进浏览器缓存，减少扫到页面后的模型等待；不阻塞识别。
+  // 模型预取：并发 2 路、不设人工间隔，抓完整个 body 才会真正进缓存（否则只建连接不落地）
+  const PF = { done: new Set(), inflight: new Map(), queue: [], active: 0, MAX: 2, started: false };
+  function pfFetch(url, prio) {
+    if (!url || PF.done.has(url) || PF.inflight.has(url)) return;
+    PF.active++;
+    const p = fetch(url, { cache: "force-cache", priority: prio || "auto" })
+      .then(r => r.blob())                       // 读完 body，确保写进 HTTP 缓存
+      .then(() => PF.done.add(url))
+      .catch(() => {})
+      .finally(() => { PF.inflight.delete(url); PF.active = Math.max(0, PF.active - 1); pfPump(); });
+    PF.inflight.set(url, p);
+  }
+  function pfPump() {
+    while (PF.active < PF.MAX && PF.queue.length) pfFetch(PF.queue.shift(), "low");
+  }
   function prefetchModels() {
-    const list = CONFIG.pages.map(p => p.model).filter(Boolean);
-    let i = 0;
-    (function next() {
-      if (i >= list.length || document.hidden) return;
-      fetch(list[i++], { cache: "force-cache", priority: "low" }).catch(() => {}).finally(() => setTimeout(next, 450));
-    })();
+    if (!PF.started) {
+      PF.started = true;
+      PF.queue = CONFIG.pages.map(p => p.model).filter(Boolean).filter(u => !PF.done.has(u));
+    }
+    pfPump();
   }
 
   function updatePlayUI() {
@@ -810,7 +823,7 @@
       setViewfinder(true);
       setScanHint(true);
       prefetchAudio();            // 相机一就绪就把旁白抓进缓存
-      setTimeout(prefetchModels, 1800);
+      prefetchModels();           // 模型预取立刻开始（原来是等 1.8s，白等）
     });
     sceneEl.addEventListener("arError", showError);
 
@@ -1250,6 +1263,7 @@
 </script>
 </body>
 </html>
+
 
 
 
