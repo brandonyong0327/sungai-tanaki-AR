@@ -28,6 +28,13 @@
         backdrop-filter:blur(6px)}
   #homeBtn{display:grid;place-items:center;width:46px;padding:0}
   #homeBtn svg{width:20px;height:20px}
+  /* 图标按钮：重置视角（↺）与切换相机（相机 + SWAP） */
+  #viewReset{display:grid;place-items:center;width:46px;padding:0}
+  #viewReset svg{width:21px;height:21px}
+  #camFlip{display:grid;grid-auto-flow:column;align-items:center;justify-content:center;gap:7px;
+           height:46px;padding:0 15px;font-size:.78rem;font-weight:800;letter-spacing:.09em;color:var(--gold2)}
+  #camFlip svg{width:20px;height:20px}
+  #viewReset svg,#camFlip svg{stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;display:block}
   #langbar{display:flex;gap:6px}
   #langbar button{opacity:.65;min-width:56px;padding:9px 12px}
   #langbar button.on{opacity:1;background:linear-gradient(135deg,var(--gold),var(--orange2));color:#2a1a05;font-weight:800;border-color:transparent}
@@ -43,12 +50,26 @@
         font-size:1.05rem;line-height:1.8;color:var(--muted);display:none;z-index:5;padding:0 24px}
   a-scene{z-index:0}
   .a-canvas{touch-action:none!important}
-  @media (max-width:430px){
-    #hud{padding:12px 10px;gap:6px}
-    .pill{padding:10px 13px;font-size:.95rem}
+  @media (max-width:560px){
+    #hud{padding:11px 9px;gap:6px}
+    .pill{padding:10px 12px;font-size:.95rem}
+    #homeBtn,#viewReset{width:40px;padding:0}
+    #homeBtn svg{width:18px;height:18px}
+    #viewReset svg{width:19px;height:19px}
     #langbar{gap:4px}
-    #langbar button{min-width:42px;padding:9px 8px}
-    #viewReset{padding:10px 12px}
+    #langbar button{min-width:40px;padding:8px 7px;font-size:.86rem}
+    #soundBtn{width:42px;padding:0;display:grid;place-items:center}
+    #camFlip{height:40px;padding:0 10px;font-size:.66rem;gap:5px}
+    #camFlip svg{width:16px;height:16px}
+  }
+  @media (max-width:430px){
+    #hud{padding:9px 7px;gap:4px}
+    #homeBtn,#viewReset,#soundBtn{width:34px;padding:0}
+    #homeBtn svg{width:16px;height:16px}
+    #viewReset svg{width:17px;height:17px}
+    #langbar button{min-width:30px;padding:6px 5px;font-size:.72rem}
+    #camFlip{height:36px;padding:0 8px;font-size:.62rem;gap:4px}
+    #camFlip svg{width:14px;height:14px}
   }
 </style>
 </head>
@@ -60,9 +81,14 @@
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
     </a>
     <div id="langbar"></div>
-    <button class="pill" id="viewReset" aria-label="reset view" title="Reset view">⟲</button>
+    <button class="pill" id="viewReset" aria-label="reset view" title="Reset view">
+      <svg viewBox="0 0 24 24"><path d="M3.6 8.4v5.2h5.2"/><path d="M5.9 17.1a8.4 8.4 0 1 0 1.9-9.1L3.6 11.9"/></svg>
+    </button>
     <button class="pill" id="soundBtn">🔊</button>
-    <button class="pill" id="camFlip" aria-label="switch camera" title="Switch camera" style="display:none">⇄</button>
+    <button class="pill" id="camFlip" aria-label="switch camera" title="Switch camera" style="display:none">
+      <svg viewBox="0 0 24 24"><path d="M6.6 7.3h1.5l1.1-1.7h5.6l1.1 1.7h1.5A2.1 2.1 0 0 1 19.5 9.4v7.4a2.1 2.1 0 0 1-2.1 2.1H6.6a2.1 2.1 0 0 1-2.1-2.1V9.4a2.1 2.1 0 0 1 2.1-2.1z"/><circle cx="12" cy="13.2" r="2.9"/></svg>
+      <span>SWAP</span>
+    </button>
   </div>
 
   <div id="note"></div>
