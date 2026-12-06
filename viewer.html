@@ -67,7 +67,7 @@
     </div>
   </div>
 
-  <a-scene id="scene" background="color:#14301f" renderer="colorManagement: true" vr-mode-ui="enabled: false" device-orientation-permission-ui="enabled: false">
+  <a-scene id="scene" background="color:#14301f" renderer="colorManagement: true" gltf-model="dracoDecoderPath: ./vendor/draco/" vr-mode-ui="enabled: false" device-orientation-permission-ui="enabled: false">
     <a-light type="ambient" intensity="1.3"></a-light>
     <a-light type="directional" position="2 4 4" intensity="1.6"></a-light>
     <a-light type="directional" position="-3 2 -2" intensity="0.6"></a-light>
@@ -81,7 +81,7 @@
 
   <audio id="narration" preload="auto" loop></audio>
 
-  <script src="config.js?v=48"></script>
+  <script src="config.js?v=49"></script>
   <script>
     const params = new URLSearchParams(location.search);
     const total = CONFIG.pages.length;
@@ -435,6 +435,7 @@
   </script>
 </body>
 </html>
+
 
 
 
