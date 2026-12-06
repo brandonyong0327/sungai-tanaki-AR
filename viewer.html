@@ -126,7 +126,12 @@
       const b = document.createElement("button");
       b.className = "pill" + (L.code === lang ? " on" : "");
       b.textContent = L.label;
-      b.onclick = () => { localStorage.setItem("lang", L.code); location.href = "viewer.html?page=" + page + "&lang=" + L.code + "&v=10"; };
+      b.onclick = () => {
+        localStorage.setItem("lang", L.code);
+        const q = new URLSearchParams(location.search);   // 保留 page / v / el / cam 等参数
+        q.set("lang", L.code);
+        location.href = "viewer.html?" + q.toString();
+      };
       langbar.appendChild(b);
     });
 
