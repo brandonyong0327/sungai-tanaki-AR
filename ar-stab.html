@@ -235,7 +235,7 @@
 
   // ---------- 调试模式：?axes=1 显示书页锚点坐标轴 + 目标平面 ----------
   const DEBUG_AXES = params.get("axes") === "1" || params.get("debug") === "1";
-  const BUILD = "s31";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
+  const BUILD = "s32";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
   const AX_LEN = 0.5;              // 每根轴半长；MindAR 中目标平面宽度≈1
   const num = (k, d) => { const v = parseFloat(params.get(k)); return isNaN(v) ? d : v; };
   const tune = { px: num("px", 0), py: num("py", 0), pz: num("pz", 0), sc: num("sc", 1) };
@@ -408,7 +408,7 @@
   let pitchDeg = 0;                    // 上下看模型的角度（单指上下拖动，绕页面横轴）
   const PITCH_LIMIT = 70;              // 俯仰上限，防止翻过去看不见
   let autoSpin = true;                 // 自转默认开启（?spin=0 可关）
-  const SPIN_DPS = num("dps", 5);       // 整圈自转速度：度/秒（默认 5°/s ≈ 72 秒一圈，看的时候基本停在正确朝向）
+  const SPIN_DPS = num("dps", 15);      // 整圈自转速度：度/秒（15°/s ≈ 24 秒一圈）
   let spinHoldUntil = 0;               // 手势操作后暂停自转的时间点
   const SPIN_HOLD_MS = 3000;           // 手一碰立刻停转，松手后 3 秒内没有任何触碰才恢复自转
   // 默认"摆动"而不是整圈：模型始终在正朝向前后小幅晃，看得到立体感又不会转到侧背
