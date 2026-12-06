@@ -158,9 +158,6 @@
   </a>
   <div class="page-badge off" id="pageBadge" aria-live="polite"></div>
   <div class="right">
-    <button class="icon-btn" id="moveBtn" aria-pressed="false" aria-label="move model">
-      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3v18M3 12h18"/><path d="M12 3l-3 3M12 3l3 3M12 21l-3-3M12 21l3-3M3 12l3-3M3 12l3 3M21 12l-3-3M21 12l-3 3"/></svg>
-    </button>
     <select class="lang-select" id="langSelect" aria-label="language"></select>
     <button class="icon-btn" id="muteBtn" aria-pressed="false" aria-label="toggle sound">
       <svg id="muteOn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11 5L6 9H2v6h4l5 4V5z"/><path d="M15.5 8.5a5 5 0 010 7"/><path d="M19 5a10 10 0 010 14"/></svg>
@@ -238,7 +235,7 @@
 
   // ---------- 调试模式：?axes=1 显示书页锚点坐标轴 + 目标平面 ----------
   const DEBUG_AXES = params.get("axes") === "1" || params.get("debug") === "1";
-  const BUILD = "s19";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
+  const BUILD = "s20";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
   const AX_LEN = 0.5;              // 每根轴半长；MindAR 中目标平面宽度≈1
   const num = (k, d) => { const v = parseFloat(params.get(k)); return isNaN(v) ? d : v; };
   const tune = { px: num("px", 0), py: num("py", 0), pz: num("pz", 0), sc: num("sc", 1) };
@@ -1023,9 +1020,7 @@
     yawDeg = 0; pitchDeg = 0;
     applyPose();
     savePose();
-    setMoveMode(false);
   };
-  $("moveBtn").onclick = () => setMoveMode(!moveMode);
   $("muteBtn").onclick = () => {
     muted = !muted; audio.muted = muted;
     $("muteBtn").setAttribute("aria-pressed", muted);
@@ -1050,23 +1045,10 @@
   let touchMode = 0, tStartX = 0, tStartY = 0, tStartYaw = 0, tStartPy = 0, tStartDist = 1, tStartSc = 1;
   let tCx = 0, tCy = 0, tPx0 = 0, tPy0 = 0;
 
-  // ---------- 移动模式：单指在书页平面里上下左右平移模型，不旋转 ----------
+  // ---------- 平移模式（无按钮，仅 ?move=1 时启用）：单指上下左右平移，不旋转 ----------
   let moveMode = false;
-  function setMoveMode(on, quiet) {
-    moveMode = !!on;
-    const b = $("moveBtn");
-    if (b) {
-      b.setAttribute("aria-pressed", moveMode ? "true" : "false");
-      b.style.background = moveMode ? "linear-gradient(135deg,#e9c46a,#e07b2a)" : "";
-      b.style.color = moveMode ? "#221d12" : "";
-    }
-    if (!quiet) { try { localStorage.setItem("st_ar_move", moveMode ? "1" : "0"); } catch (e) {} }
-    // 移动模式不再关掉自转：只在手指操作时暂停（spinHoldUntil），松手 3 秒后照常转
-  }
-  try {
-    if (params.get("move") === "1") setMoveMode(true, true);
-    else if (localStorage.getItem("st_ar_move") === "1") setMoveMode(true, true);
-  } catch (e) {}
+  function setMoveMode(on) { moveMode = !!on; }
+  if (params.get("move") === "1") moveMode = true;
   let drag = null;
   const twoDist = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
   const isUI = (t) => t && t.closest && t.closest("#dbg, button, a, #topbar, #controls, #bottomBar, .sheet, .hint");
@@ -1256,6 +1238,7 @@
 </script>
 </body>
 </html>
+
 
 
 
