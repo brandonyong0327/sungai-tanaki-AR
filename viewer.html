@@ -15,7 +15,11 @@
   #camFeed.mirror{transform:scaleX(-1)}
   body.cam-on #fallback{display:none}
   body.cam-on #title,body.cam-on #sub{text-shadow:0 1px 6px rgba(0,0,0,.85),0 0 18px rgba(0,0,0,.55)}
-  body.cam-on #nav button{background:rgba(14,35,24,.8)}
+  body.cam-on .pill{background:rgba(12,30,20,.86)}
+  body.cam-on #langbar button{opacity:.82}
+  body.cam-on #langbar button.on{opacity:1}
+  body.cam-on #nav button{background:rgba(12,30,20,.88)}
+  body.cam-on #info{background:linear-gradient(to top,rgba(6,14,10,.72),rgba(6,14,10,0));padding-top:30px;padding-bottom:12px}
   #hud{position:fixed;left:0;right:0;top:0;padding:14px;display:flex;justify-content:space-between;
        align-items:center;z-index:5;gap:8px}
   body.char #hud{display:none!important}
@@ -453,6 +457,7 @@
     function paintCamState() {
       camFeed.classList.toggle("mirror", camFacing === "user");
       document.body.classList.toggle("cam-on", camOn);
+      camFlipBtn.style.display = camOn ? "" : "none";   // 相机可用时才显示切换键
     }
 
     function stopCam() {
@@ -492,10 +497,9 @@
       let ok = await startCam();
       if (!ok) { camFacing = prevFacing; ok = await startCam(); }
       camFlipBtn.style.opacity = "";
-      if (!ok) camFlipBtn.style.display = "none";
     };
 
-    startCam().then(ok => { if (!ok) camFlipBtn.style.display = "none"; });
+    startCam();
 
     render();
   </script>
