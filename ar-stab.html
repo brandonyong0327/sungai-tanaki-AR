@@ -235,7 +235,7 @@
 
   // ---------- 调试模式：?axes=1 显示书页锚点坐标轴 + 目标平面 ----------
   const DEBUG_AXES = params.get("axes") === "1" || params.get("debug") === "1";
-  const BUILD = "s27";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
+  const BUILD = "s28";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
   const AX_LEN = 0.5;              // 每根轴半长；MindAR 中目标平面宽度≈1
   const num = (k, d) => { const v = parseFloat(params.get(k)); return isNaN(v) ? d : v; };
   const tune = { px: num("px", 0), py: num("py", 0), pz: num("pz", 0), sc: num("sc", 1) };
@@ -414,10 +414,10 @@
   // 默认"摆动"而不是整圈：模型始终在正朝向前后小幅晃，看得到立体感又不会转到侧背
   const SWAY_AMP = num("amp", 28);     // 摆动幅度（度）
   const SWAY_SPEED = num("swayspd", 0.55); // 摆动快慢（弧度/秒，越小越慢）
-  let SPIN_MODE = params.get("spin") === "full" ? "full" : "sway";  // ?spin=full 恢复整圈
+  let SPIN_MODE = params.get("spin") === "sway" ? "sway" : "full";  // 默认整圈自转；?spin=sway 改小幅摆动
   let spinOffset = 0;                  // 自转/摆动的临时偏角，和"这一页的正朝向"分开存
   let spinT = 0;
-  const SETTLE_MS = 1200;              // 每页一出现先定格在正朝向 1.2 秒，然后才开始动
+  const SETTLE_MS = 700;               // 每页一出现先定格在"你选的角度" 0.7 秒，然后才从这个角度开始转
 
   // 姿态存本地：调好一次，刷新和换页都不用重来
   // v12：yaw 从"一个全局值"改成"每页各自的微调量"，基准固定 90°（出厂正朝向）。
@@ -1089,9 +1089,13 @@
   };
   $("replayBtn").onclick = () => { if (activePage) playNarration(activePage); };
   $("resetBtn").onclick = () => {
-    // 复位 = 把模型摆回原位（位置/缩放清零、本页角度回到 90°），不是重播
+    // 复位 = 位置/缩放清零，但角度保留"你选的那个朝向"，并从它重新开始转（不是重播）
     tune.px = 0; tune.py = 0; tune.pz = 0; tune.sc = 1;
-    yawDeg = DEFAULT_YAW; pitchDeg = 0;
+    const d = (currentPage && pageDelta[currentPage]) || {};
+    yawDeg = DEFAULT_YAW + (isFinite(d.y) ? d.y : 0);
+    pitchDeg = isFinite(d.p) ? d.p : 0;
+    spinOffset = 0; spinT = 0;
+    spinHoldUntil = performance.now() + SETTLE_MS;
     applyPose();
     savePose();
   };
@@ -1130,8 +1134,7 @@
   const SC_MIN = 0.15, SC_MAX = 6;     // 缩放范围：最小 0.15 倍，最大 6 倍（原来 0.3~3 太小）
 
   function beginDrag(x, y) {
-    // 一碰就回到这一页的正朝向（摆动幅度归零），拖动从"正"开始算
-    spinOffset = 0; spinT = 0;
+    // 不自转相位归零：整圈转的时候，手一碰就跳回正面会很跳
     drag = { x0: x, y0: y, yaw0: yawDeg, pitch0: pitchDeg, px0: tune.px, py0: tune.py, move: moveMode };
     spinHoldUntil = performance.now() + SPIN_HOLD_MS;
   }
@@ -1153,7 +1156,9 @@
   function endDrag() {
     if (!drag) return;
     drag = null;
-    spinOffset = 0; spinT = 0;          // 松手后从这次调好的角度重新开始摆
+    // 松手时把"转动产生的偏角"合进这一页的正朝向：
+    // 你眼睛看到的角度就变成新的起点，3 秒后自转从这个角度重新开始（不会跳）
+    if (spinOffset) { yawDeg += spinOffset; spinOffset = 0; spinT = 0; applyPose(); }
     savePose();
   }
   function zoomBy(k) {
@@ -1259,7 +1264,7 @@
         else if (a === "px-") tune.px = +(tune.px - STEP).toFixed(3);
         else if (a === "sc+") tune.sc = +(tune.sc * 1.1).toFixed(3);
         else if (a === "sc-") tune.sc = +(tune.sc / 1.1).toFixed(3);
-        else if (a === "reset") { tune.px = 0; tune.py = 0; tune.pz = 0; tune.sc = 1; yawDeg = DEFAULT_YAW; pitchDeg = 0; }
+        else if (a === "reset") { tune.px = 0; tune.py = 0; tune.pz = 0; tune.sc = 1; const d0 = (currentPage && pageDelta[currentPage]) || {}; yawDeg = DEFAULT_YAW + (isFinite(d0.y) ? d0.y : 0); pitchDeg = isFinite(d0.p) ? d0.p : 0; spinOffset = 0; spinT = 0; }
         normalizeModel(currentModel);
         savePose();
       });
@@ -1319,6 +1324,7 @@
 </script>
 </body>
 </html>
+
 
 
 
