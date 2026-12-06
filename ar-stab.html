@@ -238,7 +238,7 @@
 
   // ---------- 调试模式：?axes=1 显示书页锚点坐标轴 + 目标平面 ----------
   const DEBUG_AXES = params.get("axes") === "1" || params.get("debug") === "1";
-  const BUILD = "s17";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
+  const BUILD = "s18";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
   const AX_LEN = 0.5;              // 每根轴半长；MindAR 中目标平面宽度≈1
   const num = (k, d) => { const v = parseFloat(params.get(k)); return isNaN(v) ? d : v; };
   const tune = { px: num("px", 0), py: num("py", 0), pz: num("pz", 0), sc: num("sc", 1) };
@@ -1086,7 +1086,8 @@
       tune.py = clamp(drag.py0 - (y - drag.y0) * unit, -3, 3);
     } else {
       yawDeg = drag.yaw0 + (x - drag.x0) * 0.5;                                   // 左右：转圈
-      pitchDeg = clamp(drag.pitch0 - (y - drag.y0) * 0.4, -PITCH_LIMIT, PITCH_LIMIT); // 上下：俯仰看角度
+      // 上下：手指往下滑 = 看俯面（顶面），往上滑 = 看底面
+      pitchDeg = clamp(drag.pitch0 + (y - drag.y0) * 0.4, -PITCH_LIMIT, PITCH_LIMIT);
     }
     applyPose();
     spinHoldUntil = performance.now() + SPIN_HOLD_MS;
@@ -1255,6 +1256,7 @@
 </script>
 </body>
 </html>
+
 
 
 
