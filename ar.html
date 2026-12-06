@@ -235,7 +235,7 @@
 
   // ---------- 调试模式：?axes=1 显示书页锚点坐标轴 + 目标平面 ----------
   const DEBUG_AXES = params.get("axes") === "1" || params.get("debug") === "1";
-  const BUILD = "b15";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
+  const BUILD = "b16";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
   const AX_LEN = 0.5;              // 每根轴半长；MindAR 中目标平面宽度≈1
   const num = (k, d) => { const v = parseFloat(params.get(k)); return isNaN(v) ? d : v; };
   const tune = { px: num("px", 0), py: num("py", 0), pz: num("pz", 0), sc: num("sc", 1) };
@@ -404,29 +404,42 @@
   // 让模型"坐"进书页里多少（单位≈页面宽度，正数往下压、负数往上抬）；?sit=0 复位
   const SIT = num("sit", 0.04);
   let uprightMode = true;              // true=立在页面上（3D 立体书，默认）；false=平躺在页面上
-  let yawDeg = 0;                      // 绕页面法线转（单指左右拖动 / 自转）
+  let yawDeg = 90;                     // 绕页面法线转；90° = 正对书页（单指左右拖动只微调本页）
   let pitchDeg = 0;                    // 上下看模型的角度（单指上下拖动，绕页面横轴）
   const PITCH_LIMIT = 70;              // 俯仰上限，防止翻过去看不见
   let autoSpin = true;                 // 自转默认开启（?spin=0 可关）
-  const SPIN_DPS = 10;                 // 自转速度：度/秒
+  const SPIN_DPS = num("dps", 15);      // 整圈自转速度：度/秒（15°/s ≈ 24 秒一圈）
   let spinHoldUntil = 0;               // 手势操作后暂停自转的时间点
   const SPIN_HOLD_MS = 3000;           // 手一碰立刻停转，松手后 3 秒内没有任何触碰才恢复自转
+  // 默认"摆动"而不是整圈：模型始终在正朝向前后小幅晃，看得到立体感又不会转到侧背
+  const SWAY_AMP = num("amp", 28);     // 摆动幅度（度）
+  const SWAY_SPEED = num("swayspd", 0.55); // 摆动快慢（弧度/秒，越小越慢）
+  let SPIN_MODE = params.get("spin") === "sway" ? "sway" : "full";  // 默认整圈自转；?spin=sway 改小幅摆动
+  const SPIN_DIR = params.get("dir") === "ccw" ? -1 : 1;           // 1=顺时针（默认），-1=逆时针
+  let spinPaused = false;              // Pause 键可把旋转定死在当前角度（也停旁白）
+  let spinOffset = 0;                  // 自转/摆动的临时偏角，和"这一页的正朝向"分开存
+  let spinT = 0;
+  const SETTLE_MS = 2500;              // 每页一出现先稳稳停在最初朝向 2.5 秒，然后从最初朝向开始顺时针转
 
-  // 姿态存本地：调好一次，刷新和换页都不用重来
-  // v4：默认"立着、不自转、正对书页"，旧存档（会带着偏转角）不能覆盖
-  const POSE_KEY = "st_ar_pose_v10";
+  // 姿态存本地：只存位置/缩放；角度不存
+  // v13：角度固定"出厂正朝向"（yaw 90° / pitch 0°），每页扫出来都是这个朝向，
+  //      然后顺时针转；Reset 也回这个朝向。不再记"上次拖到哪"，避免扫出来朝向不对。
+  const POSE_KEY = "st_ar_pose_v13";
+  const DEFAULT_YAW = 90;              // 绕页面法线 90° 才是"正对书页"
+  let pageDelta = {};                  // 保留字段（旧存档兼容），不再使用
+  let currentPage = 0;
   function loadPose() {
     try {
       const s = JSON.parse(localStorage.getItem(POSE_KEY) || "{}");
       if (typeof s.upright === "boolean") uprightMode = s.upright;
-      if (typeof s.spin === "boolean") autoSpin = s.spin;
-      if (isFinite(s.yaw)) yawDeg = s.yaw;
-      if (isFinite(s.pitch)) pitchDeg = s.pitch;
+      // 自转一律开启（不读存档里的开关），要关用 ?spin=0
       if (isFinite(s.sc) && s.sc > 0) tune.sc = s.sc;
       if (isFinite(s.px)) tune.px = s.px;
       if (isFinite(s.py)) tune.py = s.py;
       if (isFinite(s.pz)) tune.pz = s.pz;
     } catch (e) {}
+    // 角度永远从出厂正朝向开始，不受任何存档影响
+    yawDeg = DEFAULT_YAW; pitchDeg = 0;
     // URL 参数优先于本地存档（方便一条链接直接验收某个摆位）
     ["px", "py", "pz"].forEach(k => { if (params.has(k) && isFinite(+params.get(k))) tune[k] = +params.get(k); });
     if (params.get("spin") === "0") autoSpin = false;
@@ -438,8 +451,20 @@
   }
   function savePose() {
     try {
-      localStorage.setItem(POSE_KEY, JSON.stringify({ upright: uprightMode, yaw: yawDeg, pitch: pitchDeg, sc: tune.sc, spin: autoSpin, px: tune.px, py: tune.py, pz: tune.pz }));
+      // 只记位置/缩放；角度不记（角度永远从出厂正朝向开始）
+      localStorage.setItem(POSE_KEY, JSON.stringify({ upright: uprightMode, spin: autoSpin, sc: tune.sc, px: tune.px, py: tune.py, pz: tune.pz }));
     } catch (e) {}
+  }
+  // 切到某一页时，一律回到"最初朝向"（90°/0°，也就是你截图里那个朝向），不从存档读角度
+  function usePageAngle(n) {
+    currentPage = n;
+    const d = pageDelta[n] || {}; void d;
+    yawDeg = (params.has("yaw") && isFinite(+params.get("yaw"))) ? +params.get("yaw") : DEFAULT_YAW;
+    pitchDeg = (params.has("pitch") && isFinite(+params.get("pitch"))) ? Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, +params.get("pitch"))) : 0;
+    // 新的一页：先停在最初朝向 2.5 秒，然后从最初朝向开始顺时针转
+    spinOffset = 0; spinT = 0; spinPaused = false;
+    spinHoldUntil = performance.now() + SETTLE_MS;
+    applyPose();
   }
   loadPose();
 
@@ -565,7 +590,7 @@
       // 俯仰是绕模型自身中心转，所以要同时补偿 pivot 位移，否则模型会像杠杆一样甩出书页。
       const th = pitchDeg * Math.PI / 180;
       const hC = Z_LIFT + (uprightMode ? (size.y * s) / 2 : 0);
-      currentPivot.setAttribute("rotation", { x: pitchDeg, y: 0, z: yawDeg });
+      currentPivot.setAttribute("rotation", { x: pitchDeg, y: 0, z: yawDeg + spinOffset });
       currentPivot.setAttribute("position", {
         x: 0,
         y: hC * Math.sin(th),
@@ -656,6 +681,7 @@
     if (rec) {                             // 已建过：直接复用，不再重新下载模型
       if (rec.pivot.parentNode !== activeAnchorEl) activeAnchorEl.appendChild(rec.pivot);
       currentModel = rec.model; currentPivot = rec.pivot;
+      usePageAngle(pageNo);                 // 回到这一页自己的角度
       normalizeModel(rec.model);
       return rec;
     }
@@ -674,6 +700,8 @@
       setModelLoading(false);
       showBadge(pageNo);
       normalizeModel(m);
+      const hc = hardenCulling(m.getObject3D("mesh") || m);
+      logEv("cullOff:" + hc);
       startAnim(m);
       setTimeout(() => normalizeModel(m), 400);
     });
@@ -682,6 +710,7 @@
     activeAnchorEl.appendChild(pivot);
     modelCache[pageNo] = { pivot, model: m };
     currentModel = m; currentPivot = pivot;
+    usePageAngle(pageNo);                  // 这一页自己的角度（默认 90°/0°）
     return modelCache[pageNo];
   }
 
@@ -701,6 +730,24 @@
     const mixer = new THREE.AnimationMixer(obj);
     mixer.clipAction(obj.animations[Math.min(clipIndex, obj.animations.length - 1)]).play();
     mixers.push(mixer);
+  }
+
+  // 蒙皮角色（小男孩等）在转到某些角度会整块消失：three 用的是"绑定姿势"算出来的包围球，
+  // 骨架一动/一斜，包围球就不再罩住他，于是被视锥剔除。这里直接关掉剔除 + 重算包围球。
+  function hardenCulling(root) {
+    if (params.get("cull") === "1") return 0;   // ?cull=1 恢复默认剔除（排查用）
+    let n = 0;
+    root.traverse(o => {
+      if (!o.isMesh) return;
+      o.frustumCulled = false;
+      const g = o.geometry;
+      if (g) {
+        if (o.isSkinnedMesh || g.boundingSphere === null) { try { g.computeBoundingSphere(); } catch (e) {} }
+        if (g.boundingBox === null) { try { g.computeBoundingBox(); } catch (e) {} }
+      }
+      n++;
+    });
+    return n;
   }
 
   let hideTimer = 0;
@@ -842,9 +889,17 @@
       lastTick = now;
       for (let i = 0; i < mixers.length; i++) mixers[i].update(dt);
       // 自动旋转：绕页面法线慢慢转；手指在操作时让位给手势
-      if (autoSpin && currentPivot && performance.now() > spinHoldUntil) {
-        yawDeg = (yawDeg + dt * SPIN_DPS) % 360;
-        currentPivot.setAttribute("rotation", { x: pitchDeg, y: 0, z: yawDeg });
+      // spinOffset 独立于 yawDeg：转动不会污染"这一页的正朝向"，也不会被存进存档
+      if (autoSpin && !spinPaused && currentPivot && performance.now() > spinHoldUntil) {
+        if (SPIN_MODE === "full") {
+          // 顺时针（俯视看表盘方向）：绕页面法线负向转；?dir=ccw 可反过来
+          spinOffset -= dt * SPIN_DPS * SPIN_DIR;
+          if (spinOffset < 0) spinOffset += 360;
+        } else {
+          spinT += dt;
+          spinOffset = SWAY_AMP * Math.sin(spinT * SWAY_SPEED);
+        }
+        currentPivot.setAttribute("rotation", { x: pitchDeg, y: 0, z: yawDeg + spinOffset });
       }
       updatePin(now);
       hookRender();   // 渲染钩子可能因为渲染器重建而失效，这里低成本自检重挂
@@ -1054,13 +1109,25 @@
     if (audio.ended) playNarration(activePage);
     else if (audio.paused) { wantPlay = true; audio.play().catch(() => {}); }
     else { wantPlay = false; audio.pause(); }
+    // 同一个键也管旋转：暂停就把模型定死在当前角度；继续就从"最初朝向"重新开始顺时针转
+    const nowPlaying = !audio.paused && !audio.ended;
+    if (nowPlaying) {
+      spinPaused = false;
+      spinOffset = 0; spinT = 0;
+      spinHoldUntil = performance.now() + 600;
+      applyPose();
+    } else {
+      spinPaused = true;
+    }
     updatePlayUI();
   };
   $("replayBtn").onclick = () => { if (activePage) playNarration(activePage); };
   $("resetBtn").onclick = () => {
-    // 复位 = 把模型摆回原位（位置/角度/缩放清零），不是重播
+    // 复位 = 位置/缩放清零 + 角度回到最初朝向（90°/0°），然后从最初朝向重新开始转（不是重播）
     tune.px = 0; tune.py = 0; tune.pz = 0; tune.sc = 1;
-    yawDeg = 0; pitchDeg = 0;
+    yawDeg = DEFAULT_YAW; pitchDeg = 0;
+    spinOffset = 0; spinT = 0; spinPaused = false;
+    spinHoldUntil = performance.now() + SETTLE_MS;
     applyPose();
     savePose();
   };
@@ -1099,6 +1166,7 @@
   const SC_MIN = 0.15, SC_MAX = 6;     // 缩放范围：最小 0.15 倍，最大 6 倍（原来 0.3~3 太小）
 
   function beginDrag(x, y) {
+    // 不自转相位归零：整圈转的时候，手一碰就跳回正面会很跳
     drag = { x0: x, y0: y, yaw0: yawDeg, pitch0: pitchDeg, px0: tune.px, py0: tune.py, move: moveMode };
     spinHoldUntil = performance.now() + SPIN_HOLD_MS;
   }
@@ -1225,7 +1293,7 @@
         else if (a === "px-") tune.px = +(tune.px - STEP).toFixed(3);
         else if (a === "sc+") tune.sc = +(tune.sc * 1.1).toFixed(3);
         else if (a === "sc-") tune.sc = +(tune.sc / 1.1).toFixed(3);
-        else if (a === "reset") { tune.px = 0; tune.py = 0; tune.pz = 0; tune.sc = 1; yawDeg = 0; pitchDeg = 0; }
+        else if (a === "reset") { tune.px = 0; tune.py = 0; tune.pz = 0; tune.sc = 1; yawDeg = DEFAULT_YAW; pitchDeg = 0; spinOffset = 0; spinT = 0; }
         normalizeModel(currentModel);
         savePose();
       });
@@ -1285,6 +1353,8 @@
 </script>
 </body>
 </html>
+
+
 
 
 
