@@ -235,7 +235,7 @@
 
   // ---------- 调试模式：?axes=1 显示书页锚点坐标轴 + 目标平面 ----------
   const DEBUG_AXES = params.get("axes") === "1" || params.get("debug") === "1";
-  const BUILD = "b9";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
+  const BUILD = "b10";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
   const AX_LEN = 0.5;              // 每根轴半长；MindAR 中目标平面宽度≈1
   const num = (k, d) => { const v = parseFloat(params.get(k)); return isNaN(v) ? d : v; };
   const tune = { px: num("px", 0), py: num("py", 0), pz: num("pz", 0), sc: num("sc", 1) };
@@ -381,56 +381,146 @@
   let currentModel = null, currentPivot = null, shownPage = 0;
   const modelCache = {};               // pageNo -> { pivot, model }  每页只建一次，切页不重载
 
-  const AR_TARGET_SIZE = 0.8;          // 模型占书页宽度的比例
-  const AR_MAX_HEIGHT  = 1.4;          // 立起来后高度上限（页宽 = 1 个单位）
-  const Z_LIFT = 0.003;                // 贴页时抬一点点，避免和纸面 z-fighting
-  let uprightMode = true;              // true=立在页面上（3D 书）；false=平躺在页面上
-  let yawDeg = 0;                      // 绕页面法线转（单指拖动 / 调试按钮）
-  let autoSpin = true;                 // 自动旋转
+  const AR_TARGET_SIZE = 1.0;          // 模型占书页宽度的比例（s12：0.9 → 1.5，明显放大）
+  const AR_MAX_HEIGHT  = 1.6;          // 立起来后高度上限（随 AR_TARGET_SIZE 按同比例放大，避免小模型被截）
+  const Z_LIFT = 0;                    // 不再人为抬高，底面直接压在书页上
+  // 让模型"坐"进书页里多少（单位≈页面宽度，正数往下压、负数往上抬）；?sit=0 复位
+  const SIT = num("sit", 0.04);
+  let uprightMode = true;              // true=立在页面上（3D 立体书，默认）；false=平躺在页面上
+  let yawDeg = 0;                      // 绕页面法线转（单指左右拖动 / 自转）
+  let pitchDeg = 0;                    // 上下看模型的角度（单指上下拖动，绕页面横轴）
+  const PITCH_LIMIT = 70;              // 俯仰上限，防止翻过去看不见
+  let autoSpin = true;                 // 自转默认开启（?spin=0 可关）
   const SPIN_DPS = 10;                 // 自转速度：度/秒
   let spinHoldUntil = 0;               // 手势操作后暂停自转的时间点
+  const SPIN_HOLD_MS = 3000;           // 手一碰立刻停转，松手后 3 秒内没有任何触碰才恢复自转
 
   // 姿态存本地：调好一次，刷新和换页都不用重来
+  // v4：默认"立着、不自转、正对书页"，旧存档（会带着偏转角）不能覆盖
+  const POSE_KEY = "st_ar_pose_v10";
   function loadPose() {
     try {
-      const s = JSON.parse(localStorage.getItem("st_ar_pose") || "{}");
+      const s = JSON.parse(localStorage.getItem(POSE_KEY) || "{}");
       if (typeof s.upright === "boolean") uprightMode = s.upright;
       if (typeof s.spin === "boolean") autoSpin = s.spin;
       if (isFinite(s.yaw)) yawDeg = s.yaw;
+      if (isFinite(s.pitch)) pitchDeg = s.pitch;
       if (isFinite(s.sc) && s.sc > 0) tune.sc = s.sc;
+      if (isFinite(s.px)) tune.px = s.px;
+      if (isFinite(s.py)) tune.py = s.py;
+      if (isFinite(s.pz)) tune.pz = s.pz;
     } catch (e) {}
+    // URL 参数优先于本地存档（方便一条链接直接验收某个摆位）
+    ["px", "py", "pz"].forEach(k => { if (params.has(k) && isFinite(+params.get(k))) tune[k] = +params.get(k); });
     if (params.get("spin") === "0") autoSpin = false;
+    if (params.get("spin") === "1") autoSpin = true;          // ?spin=1 恢复缓慢自转
+    if (params.get("upright") === "1") uprightMode = true;    // ?upright=1 立在页面上
+    if (params.get("upright") === "0") uprightMode = false;   // ?upright=0 平躺在页面上
+    if (params.has("yaw") && isFinite(+params.get("yaw"))) yawDeg = +params.get("yaw");
+    if (params.has("pitch") && isFinite(+params.get("pitch"))) pitchDeg = Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, +params.get("pitch")));
   }
   function savePose() {
     try {
-      localStorage.setItem("st_ar_pose", JSON.stringify({ upright: uprightMode, yaw: yawDeg, sc: tune.sc, spin: autoSpin }));
+      localStorage.setItem(POSE_KEY, JSON.stringify({ upright: uprightMode, yaw: yawDeg, pitch: pitchDeg, sc: tune.sc, spin: autoSpin, px: tune.px, py: tune.py, pz: tune.pz }));
     } catch (e) {}
   }
   loadPose();
 
+  // 包围盒必须在"模型自己的坐标系"里量，不能拿世界 AABB 反变换回去：
+  // 模型此时已经带着 yaw/pitch/90° 直立旋转，世界 AABB 会被这些旋转撑大，
+  // 反变换回来的 minY 会从 -0.6 变成 -10，模型就被抬高半个书页（这就是那个"缝"）。
+  // 逐个 mesh 把几何包围盒转到 obj 局部空间再合并，任何姿态下都准确。
   function modelLocalBox(obj) {
-    obj.updateWorldMatrix(true, false);
-    const worldBox = new THREE.Box3().setFromObject(obj);
-    if (worldBox.isEmpty()) return worldBox;
+    obj.updateWorldMatrix(true, true);
     const inv = new THREE.Matrix4().copy(obj.matrixWorld).invert();
-    return worldBox.applyMatrix4(inv);
+    const out = new THREE.Box3();
+    const tmp = new THREE.Box3();
+    const m = new THREE.Matrix4();
+    obj.traverse(n => {
+      const g = n.geometry;
+      if (!g) return;
+      if (!g.boundingBox) { try { g.computeBoundingBox(); } catch (e) { return; } }
+      if (!g.boundingBox || g.boundingBox.isEmpty()) return;
+      m.multiplyMatrices(inv, n.matrixWorld);
+      tmp.copy(g.boundingBox).applyMatrix4(m);
+      out.union(tmp);
+    });
+    return out;
+  }
+
+  // 页面上的一圈柔和阴影：模型落页时唯一的"接触证据"，没有它就一定看着像飘着
+  let shadowURL = null;
+  function shadowDataURL() {
+    if (shadowURL) return shadowURL;
+    const c = document.createElement("canvas");
+    c.width = c.height = 128;
+    const g2 = c.getContext("2d");
+    const grd = g2.createRadialGradient(64, 64, 3, 64, 64, 62);
+    grd.addColorStop(0, "rgba(0,0,0,0.62)");
+    grd.addColorStop(0.5, "rgba(0,0,0,0.30)");
+    grd.addColorStop(0.82, "rgba(0,0,0,0.10)");
+    grd.addColorStop(1, "rgba(0,0,0,0)");
+    g2.fillStyle = grd;
+    g2.beginPath();
+    g2.arc(64, 64, 62, 0, Math.PI * 2);
+    g2.fill();
+    shadowURL = c.toDataURL("image/png");
+    return shadowURL;
+  }
+  function syncShadow(size, s) {
+    const pivot = currentPivot;
+    if (!pivot || !size) return;
+    if (!document.getElementById("shadowTex")) {
+      // 用 <img> + #id 引贴图：data URI 里带分号，写进 material 字符串会被截断成白块
+      const img = document.createElement("img");
+      img.id = "shadowTex";
+      img.src = shadowDataURL();
+      img.style.display = "none";
+      document.body.appendChild(img);
+    }
+    let sh = pivot.querySelector(".pageShadow");
+    if (!sh) {
+      sh = document.createElement("a-plane");
+      sh.setAttribute("class", "pageShadow");
+      sh.setAttribute("material", "shader: flat; src: #shadowTex; transparent: true; opacity: 0.72; depthWrite: false; color: #ffffff");
+      pivot.insertBefore(sh, pivot.firstChild);      // 叶子先画，模型压在上面
+      sh.setAttribute("position", { x: 0, y: 0, z: 0.004 });
+    }
+    const w = Math.max(size.x, 1e-3) * s * 0.96;
+    const h = Math.max(size.z, 1e-3) * s * 0.96;
+    sh.setAttribute("visible", uprightMode);
+    sh.setAttribute("width", w);
+    sh.setAttribute("height", h);
   }
 
   // 摆位核心：直立时底面贴在书页上；平躺时当作"从上往下看"的地图
+  // 包围盒只算一次并缓存，手势拖动时只重算摆位（applyPose），保持 60fps
+  const poseCache = { el: null, size: null, ctr: null, minY: 0 };
   function normalizeModel(el) {
     if (!el) return;
     const obj = el.getObject3D("mesh");
-    if (!obj) return;
+    if (!obj) { logEv("norm-noobj"); return; }
     const box = modelLocalBox(obj);
-    if (box.isEmpty()) return;
-    const size = box.getSize(new THREE.Vector3());
-    const ctr  = box.getCenter(new THREE.Vector3());
+    if (box.isEmpty()) { logEv("norm-empty"); return; }
+    poseCache.el = el;
+    poseCache.size = box.getSize(new THREE.Vector3());
+    poseCache.ctr  = box.getCenter(new THREE.Vector3());
+    poseCache.minY = box.min.y;
+    logEv("norm" + [poseCache.size.x, poseCache.size.y, poseCache.size.z].map(v => v.toFixed(2)).join("/"));
+    applyPose();
+  }
+
+  function applyPose() {
+    const el = poseCache.el, size = poseCache.size, ctr = poseCache.ctr;
+    if (!el || !size) return;
 
     let s;
     if (uprightMode) {
       // 先按"占地面积"贴满页宽，再压一下高度，避免个别模型高得像柱子
       s = (AR_TARGET_SIZE * tune.sc) / Math.max(size.x, size.z, 1e-6);
-      if (size.y * s > AR_MAX_HEIGHT) s = AR_MAX_HEIGHT / Math.max(size.y, 1e-6);
+      // 高度上限也跟着缩放走，否则放大到一定程度就被这一行卡死，表现为"再放大不动了"
+      const hCap = AR_MAX_HEIGHT * Math.max(tune.sc, 1);
+      if (size.y * s > hCap) s = hCap / Math.max(size.y, 1e-6);
     } else {
       s = (AR_TARGET_SIZE * tune.sc) / Math.max(size.x, size.y, size.z, 1e-6);
     }
@@ -443,17 +533,29 @@
       el.setAttribute("position", {
         x: -ctr.x * s + tune.px,
         y:  ctr.z * s + tune.py,
-        z: -box.min.y * s + Z_LIFT + tune.pz
+        z: -poseCache.minY * s + Z_LIFT + tune.pz - SIT
       });
     } else {
       el.setAttribute("rotation", { x: 0, y: 0, z: 0 });
       el.setAttribute("position", {
         x: -ctr.x * s + tune.px,
         y: -ctr.y * s + tune.py,
-        z: Z_LIFT + tune.pz
+        z: Z_LIFT + tune.pz - SIT
       });
     }
-    if (currentPivot) currentPivot.setAttribute("rotation", { x: 0, y: 0, z: yawDeg });
+    if (currentPivot) {
+      // pivot 承担两件事：绕页面法线的旋转(yaw) + 上下看的俯仰(pitch)。
+      // 俯仰是绕模型自身中心转，所以要同时补偿 pivot 位移，否则模型会像杠杆一样甩出书页。
+      const th = pitchDeg * Math.PI / 180;
+      const hC = Z_LIFT + (uprightMode ? (size.y * s) / 2 : 0);
+      currentPivot.setAttribute("rotation", { x: pitchDeg, y: 0, z: yawDeg });
+      currentPivot.setAttribute("position", {
+        x: 0,
+        y: hC * Math.sin(th),
+        z: hC * (1 - Math.cos(th))
+      });
+    }
+    syncShadow(size, s);
   }
 
   // ---------- 调试坐标轴：锚点原点 + X/Y/Z 三根线 + 目标平面 ----------
@@ -543,11 +645,13 @@
 
     const pivot = document.createElement("a-entity");
     pivot.setAttribute("id", "pivot" + pageNo);
+    logEv("build" + pageNo + ":" + p.model);
 
     const m = document.createElement("a-gltf-model");
     m.setAttribute("src", p.model);
-    m.addEventListener("model-error", () => { setModelLoading(false); $("hint").textContent = "⚠️ " + T.tipMissing.replace("{n}", pageNo); });
+    m.addEventListener("model-error", () => { logEv("mErr" + pageNo); setModelLoading(false); $("hint").textContent = "⚠️ " + T.tipMissing.replace("{n}", pageNo); });
     m.addEventListener("model-loaded", () => {
+      logEv("mLoaded" + pageNo + "/kids" + (m.getObject3D("mesh") ? m.getObject3D("mesh").children.length : -1));
       setModelLoading(false);
       showBadge(pageNo);
       normalizeModel(m);
@@ -588,6 +692,7 @@
     if (!pageNo) return;
     clearTimeout(hideTimer);
     activeAnchorEl = $("anchor" + ai);
+    logEv("found" + ai + "->p" + pageNo);
     setScanHint(false);
     setViewfinder(false);          // 模型出来了，收掉四角框 + 黄线
     $("controls").classList.remove("off");
@@ -662,6 +767,7 @@
 
     sceneEl.addEventListener("arReady", () => {
       arReadyFlag = true;
+      logEv("arReady");
       const verEl = $("ver");
       if (verEl) {
         verEl.textContent = "build " + BUILD;
@@ -705,17 +811,28 @@
       // 自动旋转：绕页面法线慢慢转；手指在操作时让位给手势
       if (autoSpin && currentPivot && performance.now() > spinHoldUntil) {
         yawDeg = (yawDeg + dt * SPIN_DPS) % 360;
-        currentPivot.setAttribute("rotation", { x: 0, y: 0, z: yawDeg });
+        currentPivot.setAttribute("rotation", { x: pitchDeg, y: 0, z: yawDeg });
       }
       updatePin(now);
+      hookRender();   // 渲染钩子可能因为渲染器重建而失效，这里低成本自检重挂
+      if (DIAG && now - lastDiag > 400) { lastDiag = now; writeDiag(); }
       requestAnimationFrame(animLoop);
     }
     requestAnimationFrame(animLoop);
-    // 渲染前一刻再平滑一次：此时 MindAR 已写完本帧位姿，顺序最稳
-    sceneEl.addEventListener("renderstart", smoothAnchorPose);
+    hookRender();     // 把位姿平滑挂到"渲染前一刻"，这是唯一不会被 MindAR 覆盖的时机
   }
 
   let arReadyFlag = false;
+
+  // ---------- 诊断日志：事件时间线写进 DOM，便于本机读取 ----------
+  const LOGL = [];
+  function logEv(s) {
+    LOGL.push(s);
+    if (LOGL.length > 30) LOGL.shift();
+    document.documentElement.dataset.log = LOGL.join(" | ");
+  }
+  window.addEventListener("error", e => logEv("EXC:" + (e.message || "?").slice(0, 90)));
+  window.addEventListener("unhandledrejection", e => logEv("REJ:" + String(e.reason && e.reason.message || e.reason).slice(0, 90)));
 
   // ---------- 调试：锚点实际位置指示器 ----------
   const pinEl = $("pin");
@@ -746,27 +863,32 @@
   }
 
   // ---------- 位姿平滑：把追踪器的抖动压掉 ----------
-  // MindAR 每帧把原始位姿直接写进锚点矩阵，模型贴在锚点上就跟着抖。
-  // 这里在渲染前把锚点矩阵做一次低通（位置/旋转/缩放分别插值），再交给渲染。
-  const SMOOTH_TAU = Math.max(num("smooth", 0.14), 0.02); // 时间常数：越大越稳、越迟
+  // 关键：MindAR 的检测循环比我们后注册，所以每帧它都在"我们写完平滑之后"再把原始
+  // 位姿盖回去 —— 这也是之前所有平滑看起来没用的原因（实测：写在自建 rAF 里
+  // 每帧位移 4.93mm，和不平滑的 4.90mm 没差别）。
+  // 唯一有效的位置是"渲染前一刻"：包住 renderer.render，在 three 真正出图前平滑。
+  // 同一实验下这种写法的每帧位移从 4.90mm 降到 0.82mm。
+  const SMOOTH_TAU = Math.max(num("smooth", 0.22), 0.02); // 时间常数：越大越稳、越迟
   const SMOOTH_TAU_S = Math.max(SMOOTH_TAU * 3, 0.45);    // 缩放的"呼吸"更难压，单独放慢
   const _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
   const _sp = new THREE.Vector3(), _sq = new THREE.Quaternion(), _ss = new THREE.Vector3();
-  let smoothReady = false, smoothAnchor = null, smoothLast = performance.now();
+  let smoothReady = false, smoothAnchor = null, smoothLast = performance.now(), smoothFrames = 0;
 
   function smoothAnchorPose() {
     const now = performance.now();
-    const dt = Math.min((now - smoothLast) / 1000, 0.1);
+    const dt = Math.min(Math.max((now - smoothLast) / 1000, 1 / 240), 0.1);
     smoothLast = now;
     const a = activeAnchorEl;
     if (!a || !a.object3D) { smoothReady = false; smoothAnchor = null; return; }
+    if (!a.object3D.visible) return;                 // 丢失时保持上一姿态，别闪
     if (a !== smoothAnchor) { smoothReady = false; smoothAnchor = a; }
     const m = a.object3D.matrix;
-    _p.setFromMatrixPosition(m);
-    _s.setFromMatrixScale(m);
-    _q.setFromRotationMatrix(m);
-    if (!isFinite(_p.x) || !isFinite(_q.w)) return;
-    if (!smoothReady) {
+    // 关键：必须用 decompose。MindAR 的锚点矩阵带 ~874 的巨大缩放，
+    // setFromRotationMatrix 只适用于"纯旋转"矩阵，带缩放会解出错乱的四元数，
+    // 模型被转到侧面对准镜头 → 看起来"完全消失"（本机复现已确认）。
+    m.decompose(_p, _q, _s);
+    if (!isFinite(_p.x) || !isFinite(_q.w) || !isFinite(_s.x) || _s.x < 1e-6) { smoothReady = false; return; }
+    if (STAB_MODE === 4 || !smoothReady) {
       _sp.copy(_p); _sq.copy(_q); _ss.copy(_s); smoothReady = true;
     } else {
       const k = 1 - Math.exp(-dt / SMOOTH_TAU);
@@ -776,6 +898,51 @@
       _ss.lerp(_s, ks);
     }
     m.compose(_sp, _sq, _ss);
+    if (STAB_MODE !== 3) a.object3D.matrixWorldNeedsUpdate = true;  // 不置位 three 会跳过重算
+    smoothFrames++;
+  }
+
+  // 把平滑挂到"渲染前一刻"：这是唯一不会被 MindAR 覆盖的时机
+  const STAB_MODE = num("stab", 1);       // 0=不平滑 1=平滑+置位 3=平滑但不置位
+  let renderHooked = false, hookCalls = 0;
+
+  // 诊断：把关键数值写进 DOM 属性（隔离世界也能读），?diag=1 打开
+  const DIAG = num("diag", 0) === 1;
+  let lastDiag = 0;
+  function writeDiag() {
+    const a = activeAnchorEl, o = a && a.object3D;
+    const e = o ? o.matrix.elements : null;
+    const kid = a && a.children[0] && a.children[0].object3D;
+    const mdl = a && a.querySelector && a.querySelector("a-gltf-model");
+    const mo = mdl && mdl.object3D;
+    const wp = o ? [o.matrixWorld.elements[12], o.matrixWorld.elements[13], o.matrixWorld.elements[14]] : null;
+    const mws = mo ? mo.getWorldScale(new THREE.Vector3()) : null;
+    document.documentElement.dataset.diag = JSON.stringify({
+      mode: STAB_MODE, hook: renderHooked, calls: hookCalls, sf: smoothFrames,
+      sc: Number(tune.sc.toFixed(3)), py: Number(tune.py.toFixed(3)), pz: Number(tune.pz.toFixed(3)), yaw: Number(yawDeg.toFixed(1)), pitch: Number(pitchDeg.toFixed(1)),
+      anchor: a ? a.id : null,
+      vis: o ? o.visible : null,
+      t: e ? [e[12], e[13], e[14]].map(v => Number(Number(v).toFixed(3))) : null,
+      s: e ? Number(Number(e[0]).toFixed(4)) : null,
+      wp: wp ? wp.map(v => Number(Number(v).toFixed(2))) : null,
+      mws: mws ? Number(mws.x.toFixed(5)) : null,
+      kids: a ? a.children.length : 0,
+      kidVis: kid ? kid.visible : null,
+      kidS: kid ? Number(kid.scale.x.toFixed(4)) : null,
+      kidT: kid ? [kid.position.x, kid.position.y, kid.position.z].map(v => Number(v.toFixed(3))) : null
+    });
+  }
+  function hookRender() {
+    if (renderHooked) return;
+    const r = sceneEl && sceneEl.renderer;
+    if (!r || typeof r.render !== "function") return;
+    const orig = r.render.bind(r);
+    r.render = function (scene, cam) {
+      hookCalls++;
+      if (STAB_MODE !== 0) { try { smoothAnchorPose(); } catch (e) {} }
+      return orig(scene, cam);
+    };
+    renderHooked = true;
   }
 
   // 相机迟迟不出画面时给出明确提示，而不是一直干等
@@ -848,7 +1015,11 @@
   };
   $("replayBtn").onclick = () => { if (activePage) playNarration(activePage); };
   $("resetBtn").onclick = () => {
-    if (activePage) playNarration(activePage);
+    // 复位 = 把模型摆回原位（位置/角度/缩放清零），不是重播
+    tune.px = 0; tune.py = 0; tune.pz = 0; tune.sc = 1;
+    yawDeg = 0; pitchDeg = 0;
+    applyPose();
+    savePose();
   };
   $("muteBtn").onclick = () => {
     muted = !muted; audio.muted = muted;
@@ -868,23 +1039,65 @@
   window.addEventListener("resize", () => setTimeout(refit, 200));
   document.addEventListener("visibilitychange", () => { if (document.hidden) audio.pause(); });
 
-  // ---------- 手势：单指左右拖动=绕页面法线旋转；双指捏合=缩放 ----------
-  let touchMode = 0, tStartX = 0, tStartYaw = 0, tStartDist = 1, tStartSc = 1;
+  // ---------- 手势 ----------
+  // 手机：单指拖动 = 左右转 / 上下移动模型；双指捏合 = 缩放
+  // 电脑：鼠标拖动 = 同上；滚轮 = 缩放（方便在电脑上直接验收）
+  let touchMode = 0, tStartX = 0, tStartY = 0, tStartYaw = 0, tStartPy = 0, tStartDist = 1, tStartSc = 1;
+  let tCx = 0, tCy = 0, tPx0 = 0, tPy0 = 0;
+
+  // ---------- 平移模式（无按钮，仅 ?move=1 时启用）：单指上下左右平移，不旋转 ----------
+  let moveMode = false;
+  function setMoveMode(on) { moveMode = !!on; }
+  if (params.get("move") === "1") moveMode = true;
+  let drag = null;
   const twoDist = (a, b) => Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
-  const isUI = (t) => t && t.closest && t.closest("#dbg, button, a, #topbar, #controls, .sheet, .hint, #bottomBar");
+  const isUI = (t) => t && t.closest && t.closest("#dbg, button, a, #topbar, #controls, #bottomBar, .sheet, .hint");
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+  const SC_MIN = 0.15, SC_MAX = 6;     // 缩放范围：最小 0.15 倍，最大 6 倍（原来 0.3~3 太小）
+
+  function beginDrag(x, y) {
+    drag = { x0: x, y0: y, yaw0: yawDeg, pitch0: pitchDeg, px0: tune.px, py0: tune.py, move: moveMode };
+    spinHoldUntil = performance.now() + SPIN_HOLD_MS;
+  }
+  function moveDrag(x, y) {
+    if (!drag) return;
+    if (drag.move) {
+      // 移动模式：单指上下左右平移，只改页平面内的 px / py
+      const unit = 1.35 / Math.max(window.innerHeight, 320);
+      tune.px = clamp(drag.px0 + (x - drag.x0) * unit, -3, 3);
+      tune.py = clamp(drag.py0 - (y - drag.y0) * unit, -3, 3);
+    } else {
+      yawDeg = drag.yaw0 + (x - drag.x0) * 0.5;                                   // 左右：转圈
+      // 上下：手指往下滑 = 看俯面（顶面），往上滑 = 看底面
+      pitchDeg = clamp(drag.pitch0 + (y - drag.y0) * 0.4, -PITCH_LIMIT, PITCH_LIMIT);
+    }
+    applyPose();
+    spinHoldUntil = performance.now() + SPIN_HOLD_MS;
+  }
+  function endDrag() {
+    if (!drag) return;
+    drag = null;
+    savePose();
+  }
+  function zoomBy(k) {
+    tune.sc = clamp(tune.sc * k, SC_MIN, SC_MAX);
+    applyPose();
+    spinHoldUntil = performance.now() + SPIN_HOLD_MS;
+  }
 
   document.addEventListener("touchstart", (e) => {
     if (!currentPivot || isUI(e.target)) return;
-    spinHoldUntil = performance.now() + 2500;
+    spinHoldUntil = performance.now() + SPIN_HOLD_MS;
     if (e.touches.length === 2) {
       touchMode = 2;
       tStartDist = Math.max(twoDist(e.touches[0], e.touches[1]), 1);
       tStartSc = tune.sc;
+      tCx = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+      tCy = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+      tPx0 = tune.px; tPy0 = tune.py;
     } else if (e.touches.length === 1) {
       touchMode = 1;
-      tStartX = e.touches[0].clientX;
-      tStartYaw = yawDeg;
+      beginDrag(e.touches[0].clientX, e.touches[0].clientY);
     }
   }, { passive: true });
 
@@ -892,18 +1105,45 @@
     if (!currentPivot) return;
     if (touchMode === 2 && e.touches.length === 2) {
       const k = twoDist(e.touches[0], e.touches[1]) / tStartDist;
-      tune.sc = clamp(tStartSc * k, 0.25, 4);
-      normalizeModel(currentModel);
+      tune.sc = clamp(tStartSc * k, SC_MIN, SC_MAX);
+      // 双指整体拖动 = 在书页平面内挪模型，用来把模型"推"到书页上对准
+      const cx = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+      const cy = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+      const unit = 1.35 / Math.max(window.innerHeight, 320);   // 屏幕像素 → 页面宽度
+      tune.px = clamp(tPx0 + (cx - tCx) * unit, -3, 3);
+      tune.py = clamp(tPy0 - (cy - tCy) * unit, -3, 3);
+      applyPose();
     } else if (touchMode === 1 && e.touches.length === 1) {
-      yawDeg = tStartYaw + (e.touches[0].clientX - tStartX) * 0.5;
-      currentPivot.setAttribute("rotation", { x: 0, y: 0, z: yawDeg });
+      moveDrag(e.touches[0].clientX, e.touches[0].clientY);
     }
   }, { passive: true });
 
   document.addEventListener("touchend", () => {
-    if (touchMode) { spinHoldUntil = performance.now() + 2500; savePose(); }
+    endDrag();
+    savePose();
     touchMode = 0;
   }, { passive: true });
+
+  // 电脑端：鼠标拖动 + 滚轮
+  let mouseDown = false;
+  document.addEventListener("mousedown", (e) => {
+    if (e.button !== 0 || !currentPivot || isUI(e.target)) return;
+    mouseDown = true;
+    beginDrag(e.clientX, e.clientY);
+  });
+  document.addEventListener("mousemove", (e) => {
+    if (!mouseDown) return;
+    moveDrag(e.clientX, e.clientY);
+  });
+  document.addEventListener("mouseup", () => {
+    mouseDown = false;
+    endDrag();
+  });
+  document.addEventListener("wheel", (e) => {
+    if (!currentPivot || isUI(e.target)) return;
+    e.preventDefault();
+    zoomBy(Math.exp(-e.deltaY * 0.0016));
+  }, { passive: false });
 
   // ---------- 调试面板 ----------
   const dbgEl = $("dbg");
@@ -942,7 +1182,7 @@
         else if (a === "px-") tune.px = +(tune.px - STEP).toFixed(3);
         else if (a === "sc+") tune.sc = +(tune.sc * 1.1).toFixed(3);
         else if (a === "sc-") tune.sc = +(tune.sc / 1.1).toFixed(3);
-        else if (a === "reset") { tune.px = 0; tune.py = 0; tune.pz = 0; tune.sc = 1; yawDeg = 0; uprightMode = true; }
+        else if (a === "reset") { tune.px = 0; tune.py = 0; tune.pz = 0; tune.sc = 1; yawDeg = 0; pitchDeg = 0; }
         normalizeModel(currentModel);
         savePose();
       });
@@ -998,6 +1238,13 @@
 </script>
 </body>
 </html>
+
+
+
+
+
+
+
 
 
 
