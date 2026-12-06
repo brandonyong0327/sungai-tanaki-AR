@@ -418,14 +418,14 @@
   const SPIN_DIR = params.get("dir") === "ccw" ? -1 : 1;           // 1=顺时针（默认），-1=逆时针
   let spinOffset = 0;                  // 自转/摆动的临时偏角，和"这一页的正朝向"分开存
   let spinT = 0;
-  const SETTLE_MS = 700;               // 每页一出现先定格在"你选的角度" 0.7 秒，然后才从这个角度开始转
+  const SETTLE_MS = 700;               // 每页一出现先定格在最初朝向 0.7 秒，然后从最初朝向开始顺时针转
 
-  // 姿态存本地：调好一次，刷新和换页都不用重来
-  // v12：yaw 从"一个全局值"改成"每页各自的微调量"，基准固定 90°（出厂正朝向）。
-  //      以前拖动过的角度会被带到所有页，那就是"有的页看着明显歪"的来源。
-  const POSE_KEY = "st_ar_pose_v12";
+  // 姿态存本地：只存位置/缩放；角度不存
+  // v13：角度固定"出厂正朝向"（yaw 90° / pitch 0°），每页扫出来都是这个朝向，
+  //      然后顺时针转；Reset 也回这个朝向。不再记"上次拖到哪"，避免扫出来朝向不对。
+  const POSE_KEY = "st_ar_pose_v13";
   const DEFAULT_YAW = 90;              // 绕页面法线 90° 才是"正对书页"
-  let pageDelta = {};                  // { 页码: { y: 本页微调度, p: 本页俯仰度 } }
+  let pageDelta = {};                  // 保留字段（旧存档兼容），不再使用
   let currentPage = 0;
   function loadPose() {
     try {
@@ -436,8 +436,9 @@
       if (isFinite(s.px)) tune.px = s.px;
       if (isFinite(s.py)) tune.py = s.py;
       if (isFinite(s.pz)) tune.pz = s.pz;
-      if (s.pages && typeof s.pages === "object") pageDelta = s.pages;
     } catch (e) {}
+    // 角度永远从出厂正朝向开始，不受任何存档影响
+    yawDeg = DEFAULT_YAW; pitchDeg = 0;
     // URL 参数优先于本地存档（方便一条链接直接验收某个摆位）
     ["px", "py", "pz"].forEach(k => { if (params.has(k) && isFinite(+params.get(k))) tune[k] = +params.get(k); });
     if (params.get("spin") === "0") autoSpin = false;
@@ -449,9 +450,8 @@
   }
   function savePose() {
     try {
-      // 只记"当前页相对 90° 的微调"，换到别的页不会串味
-      if (currentPage) pageDelta[currentPage] = { y: +(yawDeg - DEFAULT_YAW).toFixed(1), p: +pitchDeg.toFixed(1) };
-      localStorage.setItem(POSE_KEY, JSON.stringify({ upright: uprightMode, spin: autoSpin, sc: tune.sc, px: tune.px, py: tune.py, pz: tune.pz, pages: pageDelta }));
+      // 只记位置/缩放；角度不记（角度永远从出厂正朝向开始）
+      localStorage.setItem(POSE_KEY, JSON.stringify({ upright: uprightMode, spin: autoSpin, sc: tune.sc, px: tune.px, py: tune.py, pz: tune.pz }));
     } catch (e) {}
   }
   // 切到某一页时，一律回到"最初朝向"（90°/0°，也就是你截图里那个朝向），不从存档读角度
@@ -1157,9 +1157,6 @@
   function endDrag() {
     if (!drag) return;
     drag = null;
-    // 松手时把"转动产生的偏角"合进这一页的正朝向：
-    // 你眼睛看到的角度就变成新的起点，3 秒后自转从这个角度重新开始（不会跳）
-    if (spinOffset) { yawDeg += spinOffset; spinOffset = 0; spinT = 0; applyPose(); }
     savePose();
   }
   function zoomBy(k) {
