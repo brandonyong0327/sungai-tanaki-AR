@@ -235,7 +235,7 @@
 
   // ---------- 调试模式：?axes=1 显示书页锚点坐标轴 + 目标平面 ----------
   const DEBUG_AXES = params.get("axes") === "1" || params.get("debug") === "1";
-  const BUILD = "b13";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
+  const BUILD = "b14";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
   const AX_LEN = 0.5;              // 每根轴半长；MindAR 中目标平面宽度≈1
   const num = (k, d) => { const v = parseFloat(params.get(k)); return isNaN(v) ? d : v; };
   const tune = { px: num("px", 0), py: num("py", 0), pz: num("pz", 0), sc: num("sc", 1) };
@@ -360,7 +360,7 @@
     })();
   }
   // 模型预取：并发 2 路、不设人工间隔，抓完整个 body 才会真正进缓存（否则只建连接不落地）
-  const PF = { done: new Set(), inflight: new Map(), queue: [], active: 0, MAX: 2, started: false };
+  const PF = { done: new Set(), inflight: new Map(), queue: [], active: 0, MAX: 2, started: false, held: false };
   function pfFetch(url, prio) {
     if (!url || PF.done.has(url) || PF.inflight.has(url)) return;
     PF.active++;
@@ -372,8 +372,12 @@
     PF.inflight.set(url, p);
   }
   function pfPump() {
+    if (PF.held) return;                        // 有模型正在被真正加载：先让路
     while (PF.active < PF.MAX && PF.queue.length) pfFetch(PF.queue.shift(), "low");
   }
+  // 扫描到某页、正在下载它的模型时，暂停后台预取，把带宽全留给这一页
+  function pfHold() { PF.held = true; }
+  function pfRelease() { PF.held = false; pfPump(); }
   function prefetchModels() {
     if (!PF.started) {
       PF.started = true;
@@ -662,8 +666,10 @@
 
     const m = document.createElement("a-gltf-model");
     m.setAttribute("src", p.model);
-    m.addEventListener("model-error", () => { logEv("mErr" + pageNo); setModelLoading(false); $("hint").textContent = "⚠️ " + T.tipMissing.replace("{n}", pageNo); });
+    pfHold();                              // 这一页正在实打实下载，后台预取先停手
+    m.addEventListener("model-error", () => { pfRelease(); logEv("mErr" + pageNo); setModelLoading(false); $("hint").textContent = "⚠️ " + T.tipMissing.replace("{n}", pageNo); });
     m.addEventListener("model-loaded", () => {
+      pfRelease();
       logEv("mLoaded" + pageNo + "/kids" + (m.getObject3D("mesh") ? m.getObject3D("mesh").children.length : -1));
       setModelLoading(false);
       showBadge(pageNo);
@@ -771,6 +777,8 @@
     sceneEl.setAttribute("vr-mode-ui", "enabled: false");
     sceneEl.setAttribute("device-orientation-permission-ui", "enabled: false");
     sceneEl.setAttribute("renderer", "colorManagement: true; antialias: true; physicallyCorrectLights: true");
+    // Draco 解码器放本地，免得再去 gstatic 拉一遍（也保证离线包能用）
+    sceneEl.setAttribute("gltf-model", "dracoDecoderPath: ./vendor/draco/");
     sceneEl.innerHTML = `
       <a-light type="ambient" intensity="1.15"></a-light>
       <a-light type="directional" position="0 2 1" intensity="1.5"></a-light>
@@ -1267,6 +1275,7 @@
 </script>
 </body>
 </html>
+
 
 
 

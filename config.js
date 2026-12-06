@@ -34,7 +34,7 @@ const CONFIG = {
       title: "Page " + n,
       thumb: `assets/pages/page${n}.jpg?v=3`,
       modelThumb: `assets/pages/model${n}.png?v=7`,
-      model: `assets/models/page${n}.glb?v=${({1:9,2:8,4:5,5:5,8:5,9:5,10:7,12:8})[n] || 4}`,
+      model: `assets/models/page${n}.glb?v=20`,
       audio: {
         en:  `assets/audio/en/page${n}.mp3`,
         bm:  `assets/audio/bm/page${n}.mp3`,
@@ -350,6 +350,7 @@ CONFIG.ui = {
     ],
   },
 };
+
 
 
 
