@@ -9,9 +9,13 @@
   :root{--gold:#e9b548;--gold2:#f6cf76;--orange:#ee9a35;--orange2:#e5842a;--cream:#f4ecdc;--muted:#a9c0a4;}
   html,body{margin:0;height:100%;overflow:hidden;font-family:system-ui,sans-serif;color:var(--cream);font-size:18px;
             overscroll-behavior:none;touch-action:none;-webkit-user-select:none;user-select:none}
-  #bg{position:fixed;inset:0;background:radial-gradient(circle at 50% 26%,rgba(28,58,40,.9),rgba(14,35,24,.95) 70%);z-index:-1}
-  #bg-art{position:fixed;inset:-12%;z-index:-2;background:url('assets/pages/cover.jpg?v=3') center/cover no-repeat;
-          filter:blur(30px) saturate(1.15);opacity:.22;transform:scale(1.12)}
+  /* 背景：相机透视。底层兜底渐变 → 相机视频 → 透明 WebGL 画布 */
+  #fallback{position:fixed;inset:0;z-index:-2;background:radial-gradient(circle at 50% 26%,#1c3a28,#0e2318 70%)}
+  #camFeed{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:-1;display:none;background:#000}
+  #camFeed.mirror{transform:scaleX(-1)}
+  body.cam-on #fallback{display:none}
+  body.cam-on #title,body.cam-on #sub{text-shadow:0 1px 6px rgba(0,0,0,.85),0 0 18px rgba(0,0,0,.55)}
+  body.cam-on #nav button{background:rgba(14,35,24,.8)}
   #hud{position:fixed;left:0;right:0;top:0;padding:14px;display:flex;justify-content:space-between;
        align-items:center;z-index:5;gap:8px}
   body.char #hud{display:none!important}
@@ -45,8 +49,8 @@
 </style>
 </head>
 <body>
-  <div id="bg-art"></div>
-  <div id="bg"></div>
+  <div id="fallback"></div>
+  <video id="camFeed" autoplay muted playsinline></video>
   <div id="hud">
     <a class="pill" id="homeBtn" href="ar.html" aria-label="back" style="display:none">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
@@ -54,6 +58,7 @@
     <div id="langbar"></div>
     <button class="pill" id="viewReset" aria-label="reset view" title="Reset view">⟲</button>
     <button class="pill" id="soundBtn">🔊</button>
+    <button class="pill" id="camFlip" aria-label="switch camera" title="Switch camera">🔄</button>
   </div>
 
   <div id="note"></div>
@@ -67,7 +72,7 @@
     </div>
   </div>
 
-  <a-scene id="scene" background="color:#14301f" renderer="colorManagement: true" gltf-model="dracoDecoderPath: ./vendor/draco/" vr-mode-ui="enabled: false" device-orientation-permission-ui="enabled: false">
+  <a-scene id="scene" renderer="colorManagement: true; alpha: true" gltf-model="dracoDecoderPath: ./vendor/draco/" vr-mode-ui="enabled: false" device-orientation-permission-ui="enabled: false">
     <a-light type="ambient" intensity="1.3"></a-light>
     <a-light type="directional" position="2 4 4" intensity="1.6"></a-light>
     <a-light type="directional" position="-3 2 -2" intensity="0.6"></a-light>
@@ -432,6 +437,60 @@
       turntable.object3D.rotation.y = 0;
       goHome();
     };
+
+    /* ---------------- 相机透视：视频做背景 + 透明画布 ---------------- */
+    const camFeed    = document.getElementById("camFeed");
+    const camFlipBtn = document.getElementById("camFlip");
+    let camStream = null, camOn = false;
+    let camFacing = params.get("facing") === "user" ? "user" : "environment";
+    const wantCam = params.get("cam") !== "0";        // ?cam=0 可关闭相机透视
+
+    function paintCamState() {
+      camFeed.classList.toggle("mirror", camFacing === "user");
+      document.body.classList.toggle("cam-on", camOn);
+    }
+
+    function stopCam() {
+      if (camStream) { camStream.getTracks().forEach(t => { try { t.stop(); } catch (_) {} }); camStream = null; }
+      camFeed.srcObject = null;
+      camFeed.style.display = "none";
+      camOn = false;
+      paintCamState();
+    }
+
+    async function startCam() {
+      stopCam();
+      if (!wantCam || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return false;
+      try {
+        const s = await navigator.mediaDevices.getUserMedia({
+          audio: false,
+          video: { facingMode: { ideal: camFacing } }
+        });
+        camStream = s;
+        camFeed.srcObject = s;
+        camFeed.style.display = "block";
+        camOn = true;
+        paintCamState();
+        await camFeed.play().catch(() => {});
+        return true;
+      } catch (e) {
+        stopCam();          // 拒绝授权 / 无摄像头 / 非 HTTPS：保留深绿兜底背景
+        return false;
+      }
+    }
+
+    // 前置 ↔ 后置切换；切不过去就退回原来的摄像头
+    camFlipBtn.onclick = async () => {
+      const prevFacing = camFacing;
+      camFacing = camFacing === "environment" ? "user" : "environment";
+      camFlipBtn.style.opacity = ".55";
+      let ok = await startCam();
+      if (!ok) { camFacing = prevFacing; ok = await startCam(); }
+      camFlipBtn.style.opacity = "";
+      if (!ok) camFlipBtn.style.display = "none";
+    };
+
+    startCam().then(ok => { if (!ok) camFlipBtn.style.display = "none"; });
 
     render();
   </script>
