@@ -618,7 +618,7 @@
         <div class="wave" aria-hidden="true"><i></i><i></i><i></i><i></i><i></i></div>
       </div>
       <div class="card-actions">
-        <a class="ar" href="ar.html?lang=${L.code}&v=15">AR</a>
+        <a class="ar" href="ar.html?lang=${L.code}&v=17">AR</a>
         <a class="v3d" href="viewer.html?page=1&lang=${L.code}">3D</a>
       </div>`;
     const btn = langPanel.querySelector(".sample-btn");
@@ -666,7 +666,7 @@
     mini.appendChild(b);
   });
 
-  document.getElementById("startBtn").href = "ar.html?lang=" + lang + "&v=15";
+  document.getElementById("startBtn").href = "ar.html?lang=" + lang + "&v=17";
   document.getElementById("viewBtn").href =
     "viewer.html?page=" + (CONFIG.targetMap[0] || 1) + "&lang=" + lang;
 
@@ -1261,6 +1261,10 @@
       urls.forEach(function (u) { if (!seen[u]) { seen[u] = 1; list.push(u); } });
 
       // 可见进度：右下角一个小胶囊，能直接看到"12 个模型下了几个"，下完自己消失
+      // 文案跟首页当前语言走（EN / BM）
+      var CHIP_TXT = { en: "3D ready", bm: "3D sedia" };
+      var uiLang = (typeof lang !== "undefined" && lang) ? lang : "en";
+      var readyTxt = CHIP_TXT[uiLang] || CHIP_TXT.en;
       var doneN = 0, chip = null;
       try {
         chip = document.createElement("div");
@@ -1274,7 +1278,7 @@
       function tick() {
         if (!chip) return;
         doneN++;
-        chip.textContent = doneN >= list.length ? "3D 就绪" : "3D " + doneN + "/" + list.length;
+        chip.textContent = doneN >= list.length ? readyTxt : "3D " + doneN + "/" + list.length;
         if (doneN >= list.length) setTimeout(function () { chip.style.opacity = "0"; }, 2200);
       }
 
