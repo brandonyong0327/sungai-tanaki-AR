@@ -1245,5 +1245,36 @@
     if (s) navIo.observe(s);
   });
 </script>
+
+<script>
+  // 首页后台预热：一进 homepage 就把 12 页模型（+ 识别文件）悄悄拉进浏览器缓存，
+  // 这样点进 AR 页时不用再从零下载。2 路并发 + low 优先级，不抢首页自身图片的带宽。
+  (function () {
+    try {
+      if (!window.CONFIG || !CONFIG.pages) return;
+      var models = CONFIG.pages.map(function (p) { return p.model; }).filter(Boolean);
+      // 前两页先下（最常演示），识别文件排在第三，其余模型随后
+      var urls = models.slice(0, 2)
+        .concat(["assets/targets.mind?v=2"])
+        .concat(models.slice(2));
+      var seen = {}, list = [], active = 0, MAX = 2, i = 0;
+      urls.forEach(function (u) { if (!seen[u]) { seen[u] = 1; list.push(u); } });
+
+      function pump() {
+        while (active < MAX && i < list.length) {
+          var u = list[i++];
+          active++;
+          fetch(u, { cache: "force-cache", priority: "low" })
+            .then(function (r) { return r.blob(); })   // 读完 body 才真正落缓存
+            .catch(function () {})
+            .then(function () { active--; pump(); });
+        }
+      }
+      function start() { pump(); }
+      if ("requestIdleCallback" in window) requestIdleCallback(start, { timeout: 2000 });
+      else setTimeout(start, 1200);
+    } catch (e) {}
+  })();
+</script>
 </body>
 </html>
