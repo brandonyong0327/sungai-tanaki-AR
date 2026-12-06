@@ -439,7 +439,7 @@
   </div>
   <div class="nav-right">
     <div class="mini-lang" id="miniLang"></div>
-    <a class="nav-cta" href="ar.html?v=18" data-i18n="start">Imbas AR</a>
+    <a class="nav-cta" href="ar.html?v=19" data-i18n="start">Imbas AR</a>
   </div>
 </nav>
 </header>
@@ -462,8 +462,8 @@
       <h1><span id="bookTitle">Sungai Tanaki</span><span class="accent" id="bookAccent">AR</span></h1>
       <p class="sub" id="bookSub" data-i18n="sub"></p>
       <div class="actions">
-        <a class="btn btn-primary" id="startBtn" href="ar.html?v=18" data-i18n="start">Start scanning</a>
-        <a class="btn btn-ghost" id="viewBtn" href="viewer.html?page=1&v=14" data-i18n="view">No book? View in 3D</a>
+        <a class="btn btn-primary" id="startBtn" href="ar.html?v=19" data-i18n="start">Start scanning</a>
+        <a class="btn btn-ghost" id="viewBtn" href="viewer.html?page=1&v=15" data-i18n="view">No book? View in 3D</a>
       </div>
       <div class="stats">
         <div class="stat-card"><div class="ico">📖</div><b id="statPages">0</b> <span data-i18n="statPages">Story Pages</span></div>
@@ -619,7 +619,7 @@
       </div>
       <div class="card-actions">
         <a class="ar" href="ar.html?lang=${L.code}&v=17">AR</a>
-        <a class="v3d" href="viewer.html?page=1&lang=${L.code}&v=14">3D</a>
+        <a class="v3d" href="viewer.html?page=1&lang=${L.code}&v=15">3D</a>
       </div>`;
     const btn = langPanel.querySelector(".sample-btn");
     const wave = langPanel.querySelector(".wave");
@@ -668,7 +668,7 @@
 
   document.getElementById("startBtn").href = "ar.html?lang=" + lang + "&v=17";
   document.getElementById("viewBtn").href =
-    "viewer.html?page=" + (CONFIG.targetMap[0] || 1) + "&lang=" + lang + "&v=14";
+    "viewer.html?page=" + (CONFIG.targetMap[0] || 1) + "&lang=" + lang + "&v=15";
 
   // 角色卡（About the Story）
   const charRow = document.getElementById("charRow");
@@ -679,7 +679,7 @@
       a.href = "#";
       a.onclick = e => { e.preventDefault(); openCharModal(c); };
     } else {
-      a.href = `viewer.html?page=${c.page}&lang=${lang}&v=14`;
+      a.href = `viewer.html?page=${c.page}&lang=${lang}&v=15`;
     }
     a.innerHTML = `<span class="photo"><img src="${c.img}" alt="${c.name}" loading="lazy"></span><b>${c.name}</b><p>${c.role}</p>`;
     charRow.appendChild(a);
@@ -951,14 +951,14 @@
   function openModal(num, label) {
     modalTitle.textContent = label;
     modalLoading.style.display = "flex";
-    modalFrame.src = "viewer.html?v=14&page=" + num + "&lang=" + lang;
+    modalFrame.src = "viewer.html?v=15&page=" + num + "&lang=" + lang;
     modal.classList.add("open");
     document.body.style.overflow = "hidden";
   }
   function openCharModal(c) {
     modalTitle.textContent = c.name;
     modalLoading.style.display = "flex";
-    modalFrame.src = "viewer.html?v=14&model=" + c.model + "&name=" + encodeURIComponent(c.name) + "&lang=" + lang;
+    modalFrame.src = "viewer.html?v=15&model=" + c.model + "&name=" + encodeURIComponent(c.name) + "&lang=" + lang;
     modal.classList.add("open");
     document.body.style.overflow = "hidden";
   }
