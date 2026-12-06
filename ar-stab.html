@@ -235,7 +235,7 @@
 
   // ---------- 调试模式：?axes=1 显示书页锚点坐标轴 + 目标平面 ----------
   const DEBUG_AXES = params.get("axes") === "1" || params.get("debug") === "1";
-  const BUILD = "s25";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
+  const BUILD = "s26";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
   const AX_LEN = 0.5;              // 每根轴半长；MindAR 中目标平面宽度≈1
   const num = (k, d) => { const v = parseFloat(params.get(k)); return isNaN(v) ? d : v; };
   const tune = { px: num("px", 0), py: num("py", 0), pz: num("pz", 0), sc: num("sc", 1) };
@@ -404,7 +404,7 @@
   // 让模型"坐"进书页里多少（单位≈页面宽度，正数往下压、负数往上抬）；?sit=0 复位
   const SIT = num("sit", 0.04);
   let uprightMode = true;              // true=立在页面上（3D 立体书，默认）；false=平躺在页面上
-  let yawDeg = 0;                      // 绕页面法线转（单指左右拖动 / 自转）
+  let yawDeg = 90;                     // 绕页面法线转；90° = 正对书页（单指左右拖动只微调本页）
   let pitchDeg = 0;                    // 上下看模型的角度（单指上下拖动，绕页面横轴）
   const PITCH_LIMIT = 70;              // 俯仰上限，防止翻过去看不见
   let autoSpin = true;                 // 自转默认开启（?spin=0 可关）
@@ -413,19 +413,22 @@
   const SPIN_HOLD_MS = 3000;           // 手一碰立刻停转，松手后 3 秒内没有任何触碰才恢复自转
 
   // 姿态存本地：调好一次，刷新和换页都不用重来
-  // v4：默认"立着、不自转、正对书页"，旧存档（会带着偏转角）不能覆盖
-  const POSE_KEY = "st_ar_pose_v10";
+  // v12：yaw 从"一个全局值"改成"每页各自的微调量"，基准固定 90°（出厂正朝向）。
+  //      以前拖动过的角度会被带到所有页，那就是"有的页看着明显歪"的来源。
+  const POSE_KEY = "st_ar_pose_v12";
+  const DEFAULT_YAW = 90;              // 绕页面法线 90° 才是"正对书页"
+  let pageDelta = {};                  // { 页码: { y: 本页微调度, p: 本页俯仰度 } }
+  let currentPage = 0;
   function loadPose() {
     try {
       const s = JSON.parse(localStorage.getItem(POSE_KEY) || "{}");
       if (typeof s.upright === "boolean") uprightMode = s.upright;
       if (typeof s.spin === "boolean") autoSpin = s.spin;
-      if (isFinite(s.yaw)) yawDeg = s.yaw;
-      if (isFinite(s.pitch)) pitchDeg = s.pitch;
       if (isFinite(s.sc) && s.sc > 0) tune.sc = s.sc;
       if (isFinite(s.px)) tune.px = s.px;
       if (isFinite(s.py)) tune.py = s.py;
       if (isFinite(s.pz)) tune.pz = s.pz;
+      if (s.pages && typeof s.pages === "object") pageDelta = s.pages;
     } catch (e) {}
     // URL 参数优先于本地存档（方便一条链接直接验收某个摆位）
     ["px", "py", "pz"].forEach(k => { if (params.has(k) && isFinite(+params.get(k))) tune[k] = +params.get(k); });
@@ -438,8 +441,18 @@
   }
   function savePose() {
     try {
-      localStorage.setItem(POSE_KEY, JSON.stringify({ upright: uprightMode, yaw: yawDeg, pitch: pitchDeg, sc: tune.sc, spin: autoSpin, px: tune.px, py: tune.py, pz: tune.pz }));
+      // 只记"当前页相对 90° 的微调"，换到别的页不会串味
+      if (currentPage) pageDelta[currentPage] = { y: +(yawDeg - DEFAULT_YAW).toFixed(1), p: +pitchDeg.toFixed(1) };
+      localStorage.setItem(POSE_KEY, JSON.stringify({ upright: uprightMode, spin: autoSpin, sc: tune.sc, px: tune.px, py: tune.py, pz: tune.pz, pages: pageDelta }));
     } catch (e) {}
+  }
+  // 切到某一页时，把这一页自己的角度取出来（没调过 = 90°/0°）
+  function usePageAngle(n) {
+    currentPage = n;
+    const d = pageDelta[n] || {};
+    yawDeg = (params.has("yaw") && isFinite(+params.get("yaw"))) ? +params.get("yaw") : DEFAULT_YAW + (isFinite(d.y) ? d.y : 0);
+    pitchDeg = (params.has("pitch") && isFinite(+params.get("pitch"))) ? Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, +params.get("pitch"))) : (isFinite(d.p) ? d.p : 0);
+    applyPose();
   }
   loadPose();
 
@@ -656,6 +669,7 @@
     if (rec) {                             // 已建过：直接复用，不再重新下载模型
       if (rec.pivot.parentNode !== activeAnchorEl) activeAnchorEl.appendChild(rec.pivot);
       currentModel = rec.model; currentPivot = rec.pivot;
+      usePageAngle(pageNo);                 // 回到这一页自己的角度
       normalizeModel(rec.model);
       return rec;
     }
@@ -682,6 +696,7 @@
     activeAnchorEl.appendChild(pivot);
     modelCache[pageNo] = { pivot, model: m };
     currentModel = m; currentPivot = pivot;
+    usePageAngle(pageNo);                  // 这一页自己的角度（默认 90°/0°）
     return modelCache[pageNo];
   }
 
@@ -1058,9 +1073,9 @@
   };
   $("replayBtn").onclick = () => { if (activePage) playNarration(activePage); };
   $("resetBtn").onclick = () => {
-    // 复位 = 把模型摆回原位（位置/角度/缩放清零），不是重播
+    // 复位 = 把模型摆回原位（位置/缩放清零、本页角度回到 90°），不是重播
     tune.px = 0; tune.py = 0; tune.pz = 0; tune.sc = 1;
-    yawDeg = 0; pitchDeg = 0;
+    yawDeg = DEFAULT_YAW; pitchDeg = 0;
     applyPose();
     savePose();
   };
@@ -1225,7 +1240,7 @@
         else if (a === "px-") tune.px = +(tune.px - STEP).toFixed(3);
         else if (a === "sc+") tune.sc = +(tune.sc * 1.1).toFixed(3);
         else if (a === "sc-") tune.sc = +(tune.sc / 1.1).toFixed(3);
-        else if (a === "reset") { tune.px = 0; tune.py = 0; tune.pz = 0; tune.sc = 1; yawDeg = 0; pitchDeg = 0; }
+        else if (a === "reset") { tune.px = 0; tune.py = 0; tune.pz = 0; tune.sc = 1; yawDeg = DEFAULT_YAW; pitchDeg = 0; }
         normalizeModel(currentModel);
         savePose();
       });
@@ -1285,6 +1300,7 @@
 </script>
 </body>
 </html>
+
 
 
 
