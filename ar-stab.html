@@ -235,7 +235,7 @@
 
   // ---------- 调试模式：?axes=1 显示书页锚点坐标轴 + 目标平面 ----------
   const DEBUG_AXES = params.get("axes") === "1" || params.get("debug") === "1";
-  const BUILD = "s33";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
+  const BUILD = "s34";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
   const AX_LEN = 0.5;              // 每根轴半长；MindAR 中目标平面宽度≈1
   const num = (k, d) => { const v = parseFloat(params.get(k)); return isNaN(v) ? d : v; };
   const tune = { px: num("px", 0), py: num("py", 0), pz: num("pz", 0), sc: num("sc", 1) };
@@ -433,10 +433,7 @@
       const s = JSON.parse(localStorage.getItem(POSE_KEY) || "{}");
       if (typeof s.upright === "boolean") uprightMode = s.upright;
       // 自转一律开启（不读存档里的开关），要关用 ?spin=0
-      if (isFinite(s.sc) && s.sc > 0) tune.sc = s.sc;
-      if (isFinite(s.px)) tune.px = s.px;
-      if (isFinite(s.py)) tune.py = s.py;
-      if (isFinite(s.pz)) tune.pz = s.pz;
+      // 缩放/平移也不读存档：每次扫页都是初始大小、居中，不继承上次的放大或推动
     } catch (e) {}
     // 角度永远从出厂正朝向开始，不受任何存档影响
     yawDeg = DEFAULT_YAW; pitchDeg = 0;
@@ -752,6 +749,17 @@
 
   let hideTimer = 0;
 
+  // 每次扫到页面（不管是不是同一页）都把模型摆回初始：位置/缩放/角度全部归零
+  // 上一页放大的、推歪的，不能带到这一页，也不能留在同一页上
+  function resetModelPose() {
+    tune.px = 0; tune.py = 0; tune.pz = 0; tune.sc = 1;
+    yawDeg = DEFAULT_YAW; pitchDeg = 0;
+    spinOffset = 0; spinT = 0; spinPaused = false;
+    spinHoldUntil = performance.now() + SETTLE_MS;
+    savePose();
+    applyPose();
+  }
+
   // ---------- 识别 ----------
   function onFound(ai) {
     const pageNo = CONFIG.targetMap[ai];
@@ -766,6 +774,7 @@
     if (pageNo === shownPage && currentModel) {   // 同一页再次识别：直接显示，不重建
       activePage = pageNo;
       showBadge(pageNo);
+      resetModelPose();                           // 重新扫同一页：模型回到初始大小/朝向
       if (currentPivot) currentPivot.setAttribute("visible", true);
       resumeSamePageAudio(pageNo);                // 重扫同一页：旁白接着播，不从头、不静音
       return;
@@ -774,6 +783,7 @@
     shownPage = pageNo;
     playNarration(pageNo);          // 先出声，再加载模型
     setModelLoading(true);
+    resetModelPose();               // 换页也回到初始，不继承上一页的缩放/位置
     buildModel(pageNo, ai);
     hideModels(pageNo);
     if (currentPivot) currentPivot.setAttribute("visible", true);
