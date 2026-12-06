@@ -235,7 +235,7 @@
 
   // ---------- 调试模式：?axes=1 显示书页锚点坐标轴 + 目标平面 ----------
   const DEBUG_AXES = params.get("axes") === "1" || params.get("debug") === "1";
-  const BUILD = "s13";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
+  const BUILD = "s14";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
   const AX_LEN = 0.5;              // 每根轴半长；MindAR 中目标平面宽度≈1
   const num = (k, d) => { const v = parseFloat(params.get(k)); return isNaN(v) ? d : v; };
   const tune = { px: num("px", 0), py: num("py", 0), pz: num("pz", 0), sc: num("sc", 1) };
@@ -397,7 +397,7 @@
 
   // 姿态存本地：调好一次，刷新和换页都不用重来
   // v4：默认"立着、不自转、正对书页"，旧存档（会带着偏转角）不能覆盖
-  const POSE_KEY = "st_ar_pose_v8";
+  const POSE_KEY = "st_ar_pose_v9";
   function loadPose() {
     try {
       const s = JSON.parse(localStorage.getItem(POSE_KEY) || "{}");
@@ -426,12 +426,26 @@
   }
   loadPose();
 
+  // 包围盒必须在"模型自己的坐标系"里量，不能拿世界 AABB 反变换回去：
+  // 模型此时已经带着 yaw/pitch/90° 直立旋转，世界 AABB 会被这些旋转撑大，
+  // 反变换回来的 minY 会从 -0.6 变成 -10，模型就被抬高半个书页（这就是那个"缝"）。
+  // 逐个 mesh 把几何包围盒转到 obj 局部空间再合并，任何姿态下都准确。
   function modelLocalBox(obj) {
-    obj.updateWorldMatrix(true, false);
-    const worldBox = new THREE.Box3().setFromObject(obj);
-    if (worldBox.isEmpty()) return worldBox;
+    obj.updateWorldMatrix(true, true);
     const inv = new THREE.Matrix4().copy(obj.matrixWorld).invert();
-    return worldBox.applyMatrix4(inv);
+    const out = new THREE.Box3();
+    const tmp = new THREE.Box3();
+    const m = new THREE.Matrix4();
+    obj.traverse(n => {
+      const g = n.geometry;
+      if (!g) return;
+      if (!g.boundingBox) { try { g.computeBoundingBox(); } catch (e) { return; } }
+      if (!g.boundingBox || g.boundingBox.isEmpty()) return;
+      m.multiplyMatrices(inv, n.matrixWorld);
+      tmp.copy(g.boundingBox).applyMatrix4(m);
+      out.union(tmp);
+    });
+    return out;
   }
 
   // 页面上的一圈柔和阴影：模型落页时唯一的"接触证据"，没有它就一定看着像飘着
