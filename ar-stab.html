@@ -235,7 +235,7 @@
 
   // ---------- 调试模式：?axes=1 显示书页锚点坐标轴 + 目标平面 ----------
   const DEBUG_AXES = params.get("axes") === "1" || params.get("debug") === "1";
-  const BUILD = "s15";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
+  const BUILD = "s16";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
   const AX_LEN = 0.5;              // 每根轴半长；MindAR 中目标平面宽度≈1
   const num = (k, d) => { const v = parseFloat(params.get(k)); return isNaN(v) ? d : v; };
   const tune = { px: num("px", 0), py: num("py", 0), pz: num("pz", 0), sc: num("sc", 1) };
@@ -381,8 +381,8 @@
   let currentModel = null, currentPivot = null, shownPage = 0;
   const modelCache = {};               // pageNo -> { pivot, model }  每页只建一次，切页不重载
 
-  const AR_TARGET_SIZE = 1.5;          // 模型占书页宽度的比例（s12：0.9 → 1.5，明显放大）
-  const AR_MAX_HEIGHT  = 2.4;          // 立起来后高度上限（随 AR_TARGET_SIZE 按同比例放大，避免小模型被截）
+  const AR_TARGET_SIZE = 1.0;          // 模型占书页宽度的比例（s12：0.9 → 1.5，明显放大）
+  const AR_MAX_HEIGHT  = 1.6;          // 立起来后高度上限（随 AR_TARGET_SIZE 按同比例放大，避免小模型被截）
   const Z_LIFT = 0;                    // 不再人为抬高，底面直接压在书页上
   // 让模型"坐"进书页里多少（单位≈页面宽度，正数往下压、负数往上抬）；?sit=0 复位
   const SIT = num("sit", 0.04);
@@ -1221,6 +1221,7 @@
 </script>
 </body>
 </html>
+
 
 
 
