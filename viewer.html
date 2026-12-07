@@ -66,6 +66,9 @@
   #nav button:disabled{opacity:.3}
   #note{position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);text-align:center;
         font-size:1.05rem;line-height:1.8;color:var(--muted);display:none;z-index:5;padding:0 24px}
+  /* 静止 2 秒自动收起顶栏与底部页码/翻页，点模型以外的地方再淡出回来 */
+  #hud,#info{transition:opacity .28s ease}
+  body.ui-idle #hud,body.ui-idle #info{opacity:0;pointer-events:none}
   a-scene{z-index:0}
   .a-canvas{touch-action:none!important}
   @media (max-width:560px){
@@ -337,13 +340,37 @@
       return Math.hypot(v[0].x - v[1].x, v[0].y - v[1].y);
     }
 
+    /* ---------------- 顶栏/底部 2 秒自动收起 ---------------- */
+    const UI_IDLE_MS = 2000;
+    let uiTimer = 0;
+    function hideUI() { document.body.classList.add("ui-idle"); }
+    function armUI() {
+      clearTimeout(uiTimer);
+      uiTimer = setTimeout(hideUI, UI_IDLE_MS);
+    }
+    function showUI() { document.body.classList.remove("ui-idle"); armUI(); }
+
+    // 判断这一下是否点在模型身上（点模型只转模型，不叫醒按钮）
+    const hitRc = AFRAME.THREE ? new AFRAME.THREE.Raycaster() : null;
+    function onModel(x, y) {
+      const sc = document.querySelector("a-scene");
+      const mesh = modelEl.getObject3D("mesh");
+      if (!hitRc || !sc || !sc.camera || !mesh) return false;
+      const ndc = { x: (x / window.innerWidth) * 2 - 1, y: -(y / window.innerHeight) * 2 + 1 };
+      hitRc.setFromCamera(ndc, sc.camera);
+      return hitRc.intersectObject(modelEl.object3D, true).length > 0;
+    }
+
     function onDown(e) {
-      if (onUI(e)) return;
+      if (onUI(e)) { armUI(); return; }        // 按了按钮：重新计时
       pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
       markInteract();
+      if (onModel(e.clientX, e.clientY)) armUI();   // 拖模型：保持当前状态，只重新计时
+      else showUI();                               // 点空白：按钮回来
       if (pointers.size === 2) pinchPrev = pinchDist();
       if (e.cancelable) e.preventDefault();
     }
+    armUI();
     function onMove(e) {
       const p = pointers.get(e.pointerId);
       if (!p) return;
