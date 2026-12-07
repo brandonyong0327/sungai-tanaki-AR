@@ -240,7 +240,7 @@
 
   // ---------- 调试模式：?axes=1 显示书页锚点坐标轴 + 目标平面 ----------
   const DEBUG_AXES = params.get("axes") === "1" || params.get("debug") === "1";
-  const BUILD = "b26";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
+  const BUILD = "b27";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
   const AX_LEN = 0.5;              // 每根轴半长；MindAR 中目标平面宽度≈1
   const num = (k, d) => { const v = parseFloat(params.get(k)); return isNaN(v) ? d : v; };
   const tune = { px: num("px", 0), py: num("py", 0), pz: num("pz", 0), sc: num("sc", 1) };
@@ -487,6 +487,9 @@
       if (!g.boundingBox || g.boundingBox.isEmpty()) return;
       m.multiplyMatrices(inv, n.matrixWorld);
       tmp.copy(g.boundingBox).applyMatrix4(m);
+      // 任何一环出 NaN 就丢掉这一个 mesh，别让一颗坏数据毁掉整个包围盒
+      // （追踪/动画在后台跑久了偶尔会脏一格，之前的表现就是模型缩成 NaN 直接消失）
+      if (!isFinite(tmp.min.x + tmp.min.y + tmp.min.z + tmp.max.x + tmp.max.y + tmp.max.z)) { logEv("skipNaN"); return; }
       out.union(tmp);
     });
     return out;
@@ -540,17 +543,30 @@
   // 摆位核心：直立时底面贴在书页上；平躺时当作"从上往下看"的地图
   // 包围盒只算一次并缓存，手势拖动时只重算摆位（applyPose），保持 60fps
   const poseCache = { el: null, size: null, ctr: null, minY: 0 };
-  function normalizeModel(el) {
+  function normalizeModel(el, force) {
     if (!el) return;
     const obj = el.getObject3D("mesh");
     if (!obj) { logEv("norm-noobj"); return; }
-    const box = modelLocalBox(obj);
-    if (box.isEmpty()) { logEv("norm-empty"); return; }
+    // 只在这个模型第一次到位时量一次；之后切页回来直接用量好的值。
+    // 之前每次切页都重新量，追踪/动画跑久了包围盒会量出 NaN，scale 被写成 NaN，模型就凭空消失。
+    if (force || !el.__fit) {
+      const box = modelLocalBox(obj);
+      const finite = !box.isEmpty() && [box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z].every(v => isFinite(v));
+      if (finite) {
+        el.__fit = {
+          size: box.getSize(new THREE.Vector3()),
+          ctr:  box.getCenter(new THREE.Vector3()),
+          minY: box.min.y,
+        };
+      }
+    }
+    const fit = el.__fit;
+    if (!fit) { logEv("norm-empty"); return; }
     poseCache.el = el;
-    poseCache.size = box.getSize(new THREE.Vector3());
-    poseCache.ctr  = box.getCenter(new THREE.Vector3());
-    poseCache.minY = box.min.y;
-    logEv("norm" + [poseCache.size.x, poseCache.size.y, poseCache.size.z].map(v => v.toFixed(2)).join("/"));
+    poseCache.size = fit.size;
+    poseCache.ctr  = fit.ctr;
+    poseCache.minY = fit.minY;
+    logEv("norm" + [fit.size.x, fit.size.y, fit.size.z].map(v => v.toFixed(2)).join("/"));
     applyPose();
   }
 
@@ -683,8 +699,9 @@
     if (rec) {                             // 已建过：直接复用，不再重新下载模型
       if (rec.pivot.parentNode !== activeAnchorEl) activeAnchorEl.appendChild(rec.pivot);
       currentModel = rec.model; currentPivot = rec.pivot;
-      usePageAngle(pageNo);                 // 回到这一页自己的角度
-      normalizeModel(rec.model);
+      setModelLoading(false);                // 复用的是已经下好的模型，别再转加载条
+      normalizeModel(rec.model);             // 先按这一页自己的尺寸摆好
+      usePageAngle(pageNo);                 // 再定朝向（回到这一页自己的角度）
       return rec;
     }
 
@@ -701,7 +718,7 @@
       logEv("mLoaded" + pageNo + "/kids" + (m.getObject3D("mesh") ? m.getObject3D("mesh").children.length : -1));
       setModelLoading(false);
       showBadge(pageNo);
-      normalizeModel(m);
+      normalizeModel(m, true);                 // 第一次到位：量尺寸
       const hc = hardenCulling(m.getObject3D("mesh") || m);
       logEv("cullOff:" + hc);
       startAnim(m);
