@@ -503,7 +503,7 @@
     const camFreeze  = document.getElementById("camFreeze");
     const camFlipBtn = document.getElementById("camFlip");
     const camRetryBtn = document.getElementById("camRetry");
-    let camStream = null, camOn = false, camBusy = false, recoverTimer = 0;
+    let camStream = null, camOn = false, camBusy = false, recoverTimer = 0, blackMiss = 0;
     let camFacing = params.get("facing") === "user" ? "user" : "environment";
     const wantCam = params.get("cam") !== "0";        // ?cam=0 可关闭相机透视
 
@@ -587,8 +587,13 @@
       camFeed.play().catch(() => {});
       // 被系统/别的 App 抢走摄像头时 track 会 ended，自动重开
       s.getVideoTracks().forEach(t => { t.onended = () => recoverCam(400); });
-      // 拿到流却一直没有画面（部分 webview 会这样）→ 1.6 秒后自动重开一次
-      setTimeout(() => { if (camStream === s && !camFeed.videoWidth) recoverCam(200); }, 1600);
+      // 拿到流却一直没有画面（部分 webview 会这样）→ 1.6 秒后自动重开，最多两次
+      setTimeout(() => {
+        if (camStream !== s) return;
+        if (camFeed.videoWidth) { blackMiss = 0; return; }
+        blackMiss++;
+        recoverCam(200);
+      }, 1600);
     }
 
     function streamAlive(s) {
@@ -600,9 +605,10 @@
       clearTimeout(recoverTimer);
       recoverTimer = setTimeout(() => {
         if (camBusy || !wantCam || document.hidden) return;
-        if (streamAlive(camStream) && camFeed.videoWidth > 0) return;
+        if (streamAlive(camStream) && camFeed.videoWidth > 0) { blackMiss = 0; return; }
         killStream(camStream);                 // 旧流必须先真正释放，否则重开会再拿到"同一颗死流"
         camStream = null;
+        if (blackMiss >= 2) { stopCam(); showRetry(true); return; }   // 反复黑屏就不再空转，交回人手
         startCam();
       }, delay || 0);
     }
@@ -686,7 +692,7 @@
       camBusy = false;
     };
 
-    camRetryBtn.onclick = () => { showRetry(false); startCam(); };
+    camRetryBtn.onclick = () => { showRetry(false); blackMiss = 0; startCam(); };
     document.addEventListener("visibilitychange", () => { if (!document.hidden) recoverCam(350); });
 
     startCam();
