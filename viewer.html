@@ -15,6 +15,8 @@
   #camFeed.mirror{transform:scaleX(-1)}
   /* 换镜头时用来预热新画面的隐形视频，不参与布局 */
   #camPre{position:fixed;left:-2px;top:-2px;width:1px;height:1px;opacity:0;pointer-events:none;z-index:-1}
+  /* 换镜头时冻结上一帧当静态背景：先放掉旧镜头再拉新镜头，中间不留黑/深绿 */
+  #camFreeze{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:-1;display:none;background:#000}
   body.cam-on #fallback{display:none}
   body.cam-on #title,body.cam-on #sub{text-shadow:0 1px 6px rgba(0,0,0,.85),0 0 18px rgba(0,0,0,.55)}
   body.cam-on .pill{background:rgba(12,30,20,.86)}
@@ -79,6 +81,7 @@
   <div id="fallback"></div>
   <video id="camFeed" autoplay muted playsinline></video>
   <video id="camPre" autoplay muted playsinline></video>
+  <canvas id="camFreeze"></canvas>
   <div id="hud">
     <a class="pill" id="homeBtn" href="ar.html" aria-label="back" style="display:none">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 18l-6-6 6-6"/></svg>
@@ -479,6 +482,7 @@
     /* ---------------- 相机透视：视频做背景 + 透明画布 ---------------- */
     const camFeed    = document.getElementById("camFeed");
     const camPre     = document.getElementById("camPre");
+    const camFreeze  = document.getElementById("camFreeze");
     const camFlipBtn = document.getElementById("camFlip");
     let camStream = null, camOn = false, camBusy = false;
     let camFacing = params.get("facing") === "user" ? "user" : "environment";
@@ -495,13 +499,48 @@
       s.getTracks().forEach(t => { try { t.stop(); } catch (_) {} });
     }
 
-    function openStream(facing) {
-      if (!wantCam || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return Promise.resolve(null);
+    function vInfo(s) {                                  // 当前流的真实设备信息
+      const t = s && s.getVideoTracks && s.getVideoTracks()[0];
+      const g = (t && t.getSettings) ? (t.getSettings() || {}) : {};
+      return { id: g.deviceId || "", face: g.facingMode || "" };
+    }
+
+    function gum(extra) {
       return navigator.mediaDevices.getUserMedia({
         audio: false,
-        video: { facingMode: { ideal: facing }, width: { ideal: 1280 }, height: { ideal: 720 } }
+        video: Object.assign({ width: { ideal: 1280 }, height: { ideal: 720 } }, extra)
       }).catch(() => null);
     }
+
+    function openStream(facing) {
+      if (!wantCam || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return Promise.resolve(null);
+      // 先 exact（真的指定前后摄），不被支持时退回 ideal
+      return gum({ facingMode: { exact: facing } }).then(s => s || gum({ facingMode: { ideal: facing } }));
+    }
+
+    function openById(id) {
+      if (!id || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) return Promise.resolve(null);
+      return gum({ deviceId: { exact: id } });
+    }
+
+    function listCams() {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.enumerateDevices) return Promise.resolve([]);
+      return navigator.mediaDevices.enumerateDevices()
+        .then(ds => ds.filter(d => d.kind === "videoinput"))
+        .catch(() => []);
+    }
+
+    // 把当前画面冻结成静态背景（关镜头那一瞬不漏出深绿兜底）
+    function freezeCam(mirrored) {
+      const w = camFeed.videoWidth, h = camFeed.videoHeight;
+      if (!camOn || !w || !h) return false;
+      camFreeze.width = w; camFreeze.height = h;
+      try { camFreeze.getContext("2d").drawImage(camFeed, 0, 0, w, h); } catch (_) { return false; }
+      camFreeze.style.transform = mirrored ? "scaleX(-1)" : "none";
+      camFreeze.style.display = "block";
+      return true;
+    }
+    function unfreeze() { camFreeze.style.display = "none"; }
 
     // 新画面先在隐形 video 里播起来，就绪后再换到前台，避免中间那一下黑屏
     function warmStream(v, s) {
@@ -536,30 +575,59 @@
     async function startCam() {
       const s = await openStream(camFacing);
       if (!s) { stopCam(); return false; }   // 拒绝授权 / 无摄像头 / 非 HTTPS：保留深绿兜底背景
+      const f = vInfo(s).face;
+      if (f === "user" || f === "environment") camFacing = f;
       mountStream(s);
       return true;
     }
 
-    // 前置 ↔ 后置切换：不熄屏、不关 cam-on，旧流延后停，切不过去就退回原来的镜头
+    // 前置 ↔ 后置：冻结当前帧 → 释放旧镜头 → 拉新镜头 → 静态帧托底 → 淡出。
+    // 必须先释放旧流：iOS Safari 与多数内嵌浏览器在已有视频流时不会真的换另一颗摄像头。
     camFlipBtn.onclick = async () => {
       if (camBusy) return;
       camBusy = true;
       camFlipBtn.style.opacity = ".55";
 
-      const prevFacing = camFacing;
-      const old = camStream;
-      let facing = camFacing === "environment" ? "user" : "environment";
-      let s = await openStream(facing);
-      if (!s) { facing = prevFacing; s = await openStream(facing); }   // 只有一个镜头时退回
+      const old   = camStream;
+      const oldId = vInfo(old).id;
+      const prev  = camFacing;
+      const want  = prev === "environment" ? "user" : "environment";
 
-      if (s) {
-        camFacing = facing;
-        await warmStream(camPre, s);
-        camPre.srcObject = null;
-        mountStream(s);
-        if (old && old !== s) setTimeout(() => killStream(old), 450);   // 旧流等新画面稳住再关
+      freezeCam(prev === "user");
+      camFeed.srcObject = null;
+      camStream = null;
+      killStream(old);
+
+      let s   = await openStream(want);
+      let got = vInfo(s);
+
+      // 拿到的是同一颗摄像头（浏览器忽略了 facingMode）→ 按 deviceId 换另一颗
+      if (s && oldId && got.id && got.id === oldId) {
+        const cams  = await listCams();
+        const other = cams.find(c => c.deviceId && c.deviceId !== oldId);
+        if (other) {
+          const s2 = await openById(other.deviceId);
+          if (s2) { killStream(s); s = s2; got = vInfo(s); }
+        }
       }
 
+      // 新镜头彻底拿不到时就退回原来的
+      if (!s) { s = (await openStream(prev)) || (await openById(oldId)); got = vInfo(s); }
+
+      if (!s) {                               // 一颗都没有：回深绿兜底
+        unfreeze(); stopCam();
+        camFlipBtn.style.opacity = "";
+        camBusy = false;
+        return;
+      }
+
+      const swapped = !(oldId && got.id && got.id === oldId);
+      camFacing = swapped ? (got.face || want) : prev;
+
+      await warmStream(camPre, s);
+      camPre.srcObject = null;
+      mountStream(s);
+      unfreeze();
       camFlipBtn.style.opacity = "";
       camBusy = false;
     };
