@@ -3,20 +3,24 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+<meta name="theme-color" content="#0e2318" />
+<meta name="color-scheme" content="dark" />
 <title>Sungai Tanaki · 3D</title>
 <script src="https://aframe.io/releases/1.4.2/aframe.min.js"></script>
 <style>
-  :root{--gold:#e9b548;--gold2:#f6cf76;--orange:#ee9a35;--orange2:#e5842a;--cream:#f4ecdc;--muted:#a9c0a4;}
+  :root{--gold:#e9b548;--gold2:#f6cf76;--orange:#ee9a35;--orange2:#e5842a;--cream:#f4ecdc;--muted:#a9c0a4;
+        color-scheme:dark}
   html,body{margin:0;height:100%;overflow:hidden;font-family:system-ui,sans-serif;color:var(--cream);font-size:18px;
+            background:#0e2318;
             overscroll-behavior:none;touch-action:none;-webkit-user-select:none;user-select:none}
   /* 背景：相机透视。底层兜底渐变 → 相机视频 → 透明 WebGL 画布 */
-  #fallback{position:fixed;inset:0;z-index:-2;background:radial-gradient(circle at 50% 26%,#1c3a28,#0e2318 70%)}
-  #camFeed{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:-1;display:none;background:#000}
+  #fallback{position:fixed;left:0;top:0;width:100%;height:100vh;height:100lvh;z-index:-2;background:radial-gradient(circle at 50% 26%,#1c3a28,#0e2318 70%)}
+  #camFeed{position:fixed;left:0;top:0;width:100%;height:100vh;height:100lvh;object-fit:cover;z-index:-1;display:none;background:#000}
   #camFeed.mirror{transform:scaleX(-1)}
   /* 换镜头时用来预热新画面的隐形视频，不参与布局 */
   #camPre{position:fixed;left:-2px;top:-2px;width:1px;height:1px;opacity:0;pointer-events:none;z-index:-1}
   /* 换镜头时冻结上一帧当静态背景：先放掉旧镜头再拉新镜头，中间不留黑/深绿 */
-  #camFreeze{position:fixed;inset:0;width:100%;height:100%;object-fit:cover;z-index:-1;display:none;background:#000}
+  #camFreeze{position:fixed;left:0;top:0;width:100%;height:100vh;height:100lvh;object-fit:cover;z-index:-1;display:none;background:#000}
   body.cam-on #fallback{display:none}
   body.cam-on #title,body.cam-on #sub{text-shadow:0 1px 6px rgba(0,0,0,.85),0 0 18px rgba(0,0,0,.55)}
   body.cam-on .pill{background:rgba(12,30,20,.86)}
@@ -24,7 +28,9 @@
   body.cam-on #langbar button.on{opacity:1}
   body.cam-on #nav button{background:rgba(12,30,20,.88)}
   body.cam-on #info{background:linear-gradient(to top,rgba(6,14,10,.72),rgba(6,14,10,0));padding-top:30px;padding-bottom:12px}
-  #hud{position:fixed;left:0;right:0;top:0;padding:14px;display:flex;justify-content:space-between;
+  #hud{position:fixed;left:0;right:0;top:0;
+       padding:calc(14px + env(safe-area-inset-top,0px)) calc(14px + env(safe-area-inset-right,0px)) 14px calc(14px + env(safe-area-inset-left,0px));
+       display:flex;justify-content:space-between;
        align-items:center;z-index:5;gap:8px}
   body.char #hud{display:none!important}
   .pill{color:var(--cream);background:rgba(14,35,24,.72);padding:11px 16px;border-radius:999px;font-size:1rem;
@@ -42,7 +48,7 @@
   #langbar{display:flex;gap:6px}
   #langbar button{opacity:.65;min-width:56px;padding:9px 12px}
   #langbar button.on{opacity:1;background:linear-gradient(135deg,var(--gold),var(--orange2));color:#2a1a05;font-weight:800;border-color:transparent}
-  #info{position:fixed;left:50%;bottom:20px;transform:translateX(-50%);z-index:5;text-align:center;
+  #info{position:fixed;left:50%;bottom:calc(20px + env(safe-area-inset-bottom, 0px));transform:translateX(-50%);z-index:5;text-align:center;
         width:100%;padding:0 16px}
   #title{font-family:Georgia,serif;font-size:1.45rem;font-weight:800;margin-bottom:4px;color:var(--cream)}
   #sub{font-size:.95rem;color:var(--muted)}
@@ -55,7 +61,7 @@
   a-scene{z-index:0}
   .a-canvas{touch-action:none!important}
   @media (max-width:560px){
-    #hud{padding:11px 9px;gap:6px}
+    #hud{padding:calc(11px + env(safe-area-inset-top,0px)) calc(9px + env(safe-area-inset-right,0px)) 11px calc(9px + env(safe-area-inset-left,0px));gap:6px}
     .pill{padding:10px 12px;font-size:.95rem}
     #homeBtn,#viewReset{width:40px;padding:0}
     #homeBtn svg{width:18px;height:18px}
@@ -67,7 +73,7 @@
     #camFlip svg{width:16px;height:16px}
   }
   @media (max-width:430px){
-    #hud{padding:9px 7px;gap:4px}
+    #hud{padding:calc(9px + env(safe-area-inset-top,0px)) calc(7px + env(safe-area-inset-right,0px)) 9px calc(7px + env(safe-area-inset-left,0px));gap:4px}
     #homeBtn,#viewReset,#soundBtn{width:34px;padding:0}
     #homeBtn svg{width:16px;height:16px}
     #viewReset svg{width:17px;height:17px}
