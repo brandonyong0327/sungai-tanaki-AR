@@ -111,7 +111,7 @@
     <button class="pill" id="viewReset" aria-label="reset view" title="Reset view">
       <svg viewBox="0 0 24 24"><path d="M3.6 8.4v5.2h5.2"/><path d="M5.9 17.1a8.4 8.4 0 1 0 1.9-9.1L3.6 11.9"/></svg>
     </button>
-    <button class="pill" id="soundBtn">🔊</button>
+    <button class="pill" id="soundBtn">🔇</button>
     <button class="pill" id="camFlip" aria-label="switch camera" title="Switch camera" style="display:none">
       <svg viewBox="0 0 24 24"><path d="M6.6 7.3h1.5l1.1-1.7h5.6l1.1 1.7h1.5A2.1 2.1 0 0 1 19.5 9.4v7.4a2.1 2.1 0 0 1-2.1 2.1H6.6a2.1 2.1 0 0 1-2.1-2.1V9.4a2.1 2.1 0 0 1 2.1-2.1z"/><circle cx="12" cy="13.2" r="2.9"/></svg>
       <span>SWAP</span>
@@ -172,7 +172,7 @@
     const noteEl  = document.getElementById("note");
     const prev    = document.getElementById("prev");
     const next    = document.getElementById("next");
-    let muted = false;
+    let soundOn = false;   // 用户是否主动开启旁白；默认不自动播放
 
     document.getElementById("sub").textContent = T.viewerHint;
     prev.textContent = T.prev;
@@ -500,7 +500,7 @@
       if (!isChar && p.audio[lang]) {
         audio.src = p.audio[lang];
         audio.currentTime = 0;
-        audio.play().catch(() => {});
+        if (soundOn) audio.play().catch(() => {});
       }
       prev.style.display = isChar ? "none" : "";
       next.style.display = isChar ? "none" : "";
@@ -512,9 +512,10 @@
     next.onclick = () => { if (page < total) { page++; render(); } };
 
     document.getElementById("soundBtn").onclick = () => {
-      muted = !muted;
-      audio.muted = muted;
-      document.getElementById("soundBtn").textContent = muted ? "🔇" : "🔊";
+      soundOn = !soundOn;
+      audio.muted = !soundOn;
+      if (soundOn) audio.play().catch(() => {}); else audio.pause();
+      document.getElementById("soundBtn").textContent = soundOn ? "🔊" : "🔇";
     };
 
     document.getElementById("viewReset").onclick = () => {
