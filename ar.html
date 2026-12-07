@@ -113,6 +113,11 @@
         color:#2a1a05;border:0}
   .off{opacity:0;pointer-events:none}
 
+  /* 顶栏 / 底部按钮：2 秒无操作自动收起（只在模型出现时生效） */
+  #topbar{transition:opacity .28s ease}
+  body.ui-idle #topbar,body.ui-idle #controls{opacity:0;pointer-events:none}
+  body.ui-idle #topbar *,body.ui-idle #controls *{pointer-events:none!important}
+
   #dbg{position:fixed;left:8px;top:130px;z-index:7;font:12px/1.45 ui-monospace,monospace;
        background:rgba(0,0,0,.78);padding:8px 10px;border-radius:8px;display:none;white-space:pre;
        max-width:calc(100vw - 16px)}
@@ -235,7 +240,7 @@
 
   // ---------- 调试模式：?axes=1 显示书页锚点坐标轴 + 目标平面 ----------
   const DEBUG_AXES = params.get("axes") === "1" || params.get("debug") === "1";
-  const BUILD = "b25";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
+  const BUILD = "b26";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
   const AX_LEN = 0.5;              // 每根轴半长；MindAR 中目标平面宽度≈1
   const num = (k, d) => { const v = parseFloat(params.get(k)); return isNaN(v) ? d : v; };
   const tune = { px: num("px", 0), py: num("py", 0), pz: num("pz", 0), sc: num("sc", 1) };
@@ -770,6 +775,7 @@
     setScanHint(false);
     setViewfinder(false);          // 模型出来了，收掉四角框 + 黄线
     $("controls").classList.remove("off");
+    showUI();                      // 按钮浮出并开始 2 秒计时
 
     if (pageNo === shownPage && currentModel) {   // 同一页再次识别：直接显示，不重建
       activePage = pageNo;
@@ -807,6 +813,7 @@
     // 只暂停、不清零：书页晃出画面再扫回来，旁白从原位置继续
     if (wantPlay) audio.pause();
     showBadge(null); setModelLoading(false);
+    stopUI();                      // 模型收起 = 回到扫描态，顶栏/返回键必须常显
     // 书页离开镜头 0.5 秒后收起模型（短暂丢帧不会闪）
     clearTimeout(hideTimer);
     hideTimer = setTimeout(() => {
@@ -1100,6 +1107,7 @@
     $("viewfinder").hidden = true;
     $("viewfinder").classList.add("dim");
     $("controls").classList.add("off");
+    stopUI();
     $("errTitle").textContent = T.errTitle;
     $("errMsg").innerHTML = T.errBody +
       "<br><small style='display:block;margin-top:10px;opacity:.65;font-family:ui-monospace,monospace'>" + code + "</small>";
@@ -1175,6 +1183,39 @@
   const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
   const SC_MIN = 0.15, SC_MAX = 6;     // 缩放范围：最小 0.15 倍，最大 6 倍（原来 0.3~3 太小）
 
+  /* ---------- 顶栏 / 底部按钮：2 秒无操作自动收起 ----------
+     规则：静止 2 秒收起；操作模型（拖 / 转 / 捏合）不唤回；轻点模型以外的空白才唤回。
+     只在识别到书页、模型出现时启用；扫描中顶部返回键必须常显，否则退不出去。 */
+  const UI_IDLE_MS = 2000;
+  let uiTimer = 0, uiTap = null;
+  const uiIdle = () => document.body.classList.contains("ui-idle");
+  function hideUI() { document.body.classList.add("ui-idle"); }
+  function armUI() { clearTimeout(uiTimer); uiTimer = setTimeout(hideUI, UI_IDLE_MS); }
+  function showUI() { document.body.classList.remove("ui-idle"); armUI(); }
+  function stopUI() { clearTimeout(uiTimer); uiTimer = 0; uiTap = null; document.body.classList.remove("ui-idle"); }
+
+  // 这一下有没有打在模型网格上（透明区域算没打中）
+  const hitRc2 = (window.AFRAME && AFRAME.THREE) ? new AFRAME.THREE.Raycaster() : null;
+  function onModelHit(x, y) {
+    if (!hitRc2 || !sceneEl || !sceneEl.camera || !currentModel) return false;
+    if (!currentPivot || currentPivot.object3D.visible === false) return false;
+    const ndc = { x: (x / window.innerWidth) * 2 - 1, y: -(y / window.innerHeight) * 2 + 1 };
+    hitRc2.setFromCamera(ndc, sceneEl.camera);
+    return hitRc2.intersectObject(currentModel.object3D, true).length > 0;
+  }
+  // 手指按下：落点决定按钮命运
+  function uiPress(x, y) {
+    if (onModelHit(x, y)) { uiTap = null; armUI(); return; }   // 按在模型上：保持当前状态，只重新计时
+    if (uiIdle()) uiTap = { x, y };                            // 隐藏时按空白：抬手且没拖动才算"点空白"
+    else { uiTap = null; armUI(); }                            // 已显示：重新计时
+  }
+  function uiMove(x, y) {
+    if (uiTap && Math.hypot(x - uiTap.x, y - uiTap.y) > 10) uiTap = null;   // 动了 = 在拖模型，不唤回
+  }
+  function uiRelease() {
+    if (uiTap) { uiTap = null; showUI(); }
+  }
+
   function beginDrag(x, y) {
     // 不自转相位归零：整圈转的时候，手一碰就跳回正面会很跳
     drag = { x0: x, y0: y, yaw0: yawDeg, pitch0: pitchDeg, px0: tune.px, py0: tune.py, move: moveMode };
@@ -1207,9 +1248,11 @@
   }
 
   document.addEventListener("touchstart", (e) => {
-    if (!currentPivot || isUI(e.target)) return;
+    if (isUI(e.target)) { armUI(); return; }
+    if (!currentPivot) return;
     spinHoldUntil = performance.now() + SPIN_HOLD_MS;
     if (e.touches.length === 2) {
+      uiTap = null; armUI();
       touchMode = 2;
       tStartDist = Math.max(twoDist(e.touches[0], e.touches[1]), 1);
       tStartSc = tune.sc;
@@ -1217,6 +1260,7 @@
       tCy = (e.touches[0].clientY + e.touches[1].clientY) / 2;
       tPx0 = tune.px; tPy0 = tune.py;
     } else if (e.touches.length === 1) {
+      uiPress(e.touches[0].clientX, e.touches[0].clientY);
       touchMode = 1;
       beginDrag(e.touches[0].clientX, e.touches[0].clientY);
     }
@@ -1224,6 +1268,7 @@
 
   document.addEventListener("touchmove", (e) => {
     if (!currentPivot) return;
+    if (e.touches.length === 1 && e.touches[0]) uiMove(e.touches[0].clientX, e.touches[0].clientY);
     if (touchMode === 2 && e.touches.length === 2) {
       const k = twoDist(e.touches[0], e.touches[1]) / tStartDist;
       tune.sc = clamp(tStartSc * k, SC_MIN, SC_MAX);
@@ -1240,6 +1285,7 @@
   }, { passive: true });
 
   document.addEventListener("touchend", () => {
+    uiRelease();
     endDrag();
     savePose();
     touchMode = 0;
@@ -1248,21 +1294,27 @@
   // 电脑端：鼠标拖动 + 滚轮
   let mouseDown = false;
   document.addEventListener("mousedown", (e) => {
-    if (e.button !== 0 || !currentPivot || isUI(e.target)) return;
+    if (e.button !== 0) return;
+    if (isUI(e.target)) { armUI(); return; }
+    if (!currentPivot) return;
+    uiPress(e.clientX, e.clientY);
     mouseDown = true;
     beginDrag(e.clientX, e.clientY);
   });
   document.addEventListener("mousemove", (e) => {
     if (!mouseDown) return;
+    uiMove(e.clientX, e.clientY);
     moveDrag(e.clientX, e.clientY);
   });
   document.addEventListener("mouseup", () => {
+    uiRelease();
     mouseDown = false;
     endDrag();
   });
   document.addEventListener("wheel", (e) => {
     if (!currentPivot || isUI(e.target)) return;
     e.preventDefault();
+    armUI();   // 滚轮缩放 = 操作模型，不唤回
     zoomBy(Math.exp(-e.deltaY * 0.0016));
   }, { passive: false });
 
