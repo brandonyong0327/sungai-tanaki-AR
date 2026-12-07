@@ -240,7 +240,7 @@
 
   // ---------- 调试模式：?axes=1 显示书页锚点坐标轴 + 目标平面 ----------
   const DEBUG_AXES = params.get("axes") === "1" || params.get("debug") === "1";
-  const BUILD = "b27";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
+  const BUILD = "b28";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
   const AX_LEN = 0.5;              // 每根轴半长；MindAR 中目标平面宽度≈1
   const num = (k, d) => { const v = parseFloat(params.get(k)); return isNaN(v) ? d : v; };
   const tune = { px: num("px", 0), py: num("py", 0), pz: num("pz", 0), sc: num("sc", 1) };
@@ -262,9 +262,9 @@
     $("startSub").textContent = T.sub;
     $("startLabel").textContent = T.start;
     $("view3dLink").textContent = T.view;
-    $("view3dLink").href = "viewer.html?page=" + (CONFIG.targetMap[0] || 1) + "&lang=" + lang + "&v=21";
+    $("view3dLink").href = "viewer.html?page=" + (CONFIG.targetMap[0] || 1) + "&lang=" + lang + "&v=22";
     $("errView3d").textContent = T.errView3d;
-    $("errView3d").href = "viewer.html?lang=" + lang + "&v=21";
+    $("errView3d").href = "viewer.html?lang=" + lang + "&v=22";
     $("retryBtn").textContent = T.retry;
     $("replayLabel").textContent = T.replay;
     $("resetLabel").textContent = T.reset;
