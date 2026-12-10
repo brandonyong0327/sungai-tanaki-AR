@@ -240,7 +240,7 @@
 
   // ---------- 调试模式：?axes=1 显示书页锚点坐标轴 + 目标平面 ----------
   const DEBUG_AXES = params.get("axes") === "1" || params.get("debug") === "1";
-  const BUILD = "b40";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
+  const BUILD = "b41";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
   const AX_LEN = 0.5;              // 每根轴半长；MindAR 中目标平面宽度≈1
   const num = (k, d) => { const v = parseFloat(params.get(k)); return isNaN(v) ? d : v; };
   const tune = { px: num("px", 0), py: num("py", 0), pz: num("pz", 0), sc: num("sc", 1) };
@@ -607,7 +607,9 @@
     if (!el || !size) return;
     // 地块（terrain base）才是"模型在页面上的实际占地"：每页统一按它缩放，
     // 否则树/河道伸出地块的那些页会被整体缩小，出现"每页 size 不一样"。
-    const foot = plate ? Math.max(plate.x, plate.z) : Math.max(size.x, size.z);
+    // b41：按"书页横向"（旋转后即模型局部 X）归一，保证 12 页的横向宽度都精确等于 size 页宽，
+    // 不再用 max(x,z)，否则第 5/11 页这种纵深略大于宽的页横向会缩到 1.43 页宽。
+    const foot = plate ? plate.x : size.x;
     const cx = plate ? plate.cx : ctr.x;
     const cz = plate ? plate.cz : ctr.z;
     const by = plate ? plate.minY : poseCache.minY;
