@@ -240,7 +240,7 @@
 
   // ---------- 调试模式：?axes=1 显示书页锚点坐标轴 + 目标平面 ----------
   const DEBUG_AXES = params.get("axes") === "1" || params.get("debug") === "1";
-  const BUILD = "b33";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
+  const BUILD = "b34";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
   const AX_LEN = 0.5;              // 每根轴半长；MindAR 中目标平面宽度≈1
   const num = (k, d) => { const v = parseFloat(params.get(k)); return isNaN(v) ? d : v; };
   const tune = { px: num("px", 0), py: num("py", 0), pz: num("pz", 0), sc: num("sc", 1) };
@@ -1034,20 +1034,22 @@
   // 同一实验下这种写法的每帧位移从 4.90mm 降到 0.82mm。
   const SMOOTH_TAU = Math.max(num("smooth", 0.30), 0.02); // 时间常数：越大越稳、越迟
   const SMOOTH_TAU_S = 0.12;                              // 缩放只做轻度低通：尺寸本该是常数，别让它"呼吸"
-  // ---------- 位姿稳定器 v3（b33）：永不冻结，静止时用很大的时间常数 ----------
-  // 教训：b31/b32 一旦"冻住"，追踪器一开始估歪的倾角就被永久钉死 → 模型浮起来、越看越歪。
-  // 现在永不冻结：静止时时间常数拉到 0.55~1.2s（3Hz 抖动只剩 6~9%），倾角 2~3 秒内自己摆正。
-  // 动起来（拿书/挪手机）才切快，不拖影。
+  // ---------- 位姿稳定器 v4（b34，A 档：绝对不抖）----------
+  // 1) 永不冻结（冻结会把一开始估歪的倾角钉死，b31/b32 已踩坑）；
+  // 2) 静止态时间常数拉很大：3Hz 抖动只剩 2~3%，肉眼等于不动，倾角约 5 秒慢慢摆正；
+  // 3) 缩放锁死（尺寸本该是常数），只有整体变化超过 8% 才重新取（换页/换距离），不再"呼吸"。
   const MOVE_VTH   = Math.max(num("vmove", 0.10), 0);      // 判定"真的在动"（页宽/秒）≈2cm/s
   const MOVE_WTH   = Math.max(num("wmove", 12), 0);        // 同上，角速度阈值（度/秒）
   const JUMP_P     = Math.max(num("jump", 0.06), 0);       // 单帧大跳（页宽）→ 立刻当运动
   const VEL_TAU    = 0.22;                                 // 速度估计的低通
-  const MOVE_HOLD  = Math.max(num("mhold", 300), 0);       // 判定运动后保持"跟随"的毫秒数
+  const MOVE_HOLD  = Math.max(num("mhold", 320), 0);       // 判定运动后保持"跟随"的毫秒数
   const MOVE_TAU_P = Math.max(num("mtau", 0.14), 0.03);    // 跟随态：位置
   const MOVE_TAU_R = 0.14;                                 // 跟随态：旋转
-  const STILL_TAU_P = Math.max(num("ptau", 0.55), 0.05);   // 静止态：位置
-  const STILL_TAU_R = Math.max(num("rtau", 0.90), 0.05);   // 静止态：旋转（倾角自纠速度）
-  const STILL_TAU_S = Math.max(num("stau", 1.20), 0.05);   // 静止态：缩放（别"呼吸"）
+  const STILL_TAU_P = Math.max(num("ptau", 2.0), 0.05);    // 静止态：位置（越大越死）
+  const STILL_TAU_R = Math.max(num("rtau", 3.0), 0.05);    // 静止态：旋转（倾角自纠速度）
+  const SCALE_LOCK_TOL = 0.08;                             // 缩放变化小于 8% 一律不动
+  const STILL_DZ_P = 0.004;                                // 静止态位置死区（页宽 ≈0.6mm）：小于它的误差完全不理
+  const STILL_DZ_R = 0.12;                                 // 静止态角度死区（度）
   const _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
   const _sp = new THREE.Vector3(), _sq = new THREE.Quaternion(), _ss = new THREE.Vector3();
   const _pr = new THREE.Vector3(), _pq = new THREE.Quaternion();
@@ -1086,13 +1088,23 @@
       if (vFilt > MOVE_VTH || wFilt > MOVE_WTH) lastMoveAt = now;
       const moving = (now - lastMoveAt) < MOVE_HOLD;
       stillFrames++;
-      // 静止：时间常数大（压抖，但仍在缓慢自纠，倾角不会一直被钉住）；运动：立刻切快
-      const kp = 1 - Math.exp(-dt / (moving ? MOVE_TAU_P : STILL_TAU_P));
-      const kr = 1 - Math.exp(-dt / (moving ? MOVE_TAU_R : STILL_TAU_R));
-      const ks = 1 - Math.exp(-dt / (moving ? 0.14 : STILL_TAU_S));
-      _sp.lerp(_p, kp);
-      _sq.slerp(_q, kr);
-      _ss.lerp(_s, ks);
+      if (moving) {
+        // 跟随态：快而连续，不拖影
+        const kp = 1 - Math.exp(-dt / MOVE_TAU_P);
+        const kr = 1 - Math.exp(-dt / MOVE_TAU_R);
+        _sp.lerp(_p, kp);
+        _sq.slerp(_q, kr);
+        _ss.lerp(_s, 1 - Math.exp(-dt / 0.25));
+      } else {
+        // 静止态：死区 + 超长时间常数（3Hz 噪声只剩 2~3%，肉眼看就是不动；
+        // 真正的倾斜是"持续同向"的大误差，会越过死区，用 ~2~3s 慢慢摆正，不会被钉死）
+        const dzP = STILL_DZ_P * pageU;
+        if (_sp.distanceTo(_p) > dzP) _sp.lerp(_p, 1 - Math.exp(-dt / STILL_TAU_P));
+        const angDeg = 2 * Math.acos(Math.min(1, Math.abs(_sq.dot(_q)))) * 180 / Math.PI;
+        if (angDeg > STILL_DZ_R) _sq.slerp(_q, 1 - Math.exp(-dt / STILL_TAU_R));
+        // 缩放锁死：只有整体变化超过 8%（换页/手机明显换距离）才重新取一次
+        if (Math.abs(_s.x / Math.max(_ss.x, 1e-6) - 1) > SCALE_LOCK_TOL) _ss.copy(_s);
+      }
     }
     _pr.copy(_p); _pq.copy(_q); prevRawOk = true;
     m.compose(_sp, _sq, _ss);
