@@ -240,7 +240,7 @@
 
   // ---------- 调试模式：?axes=1 显示书页锚点坐标轴 + 目标平面 ----------
   const DEBUG_AXES = params.get("axes") === "1" || params.get("debug") === "1";
-  const BUILD = "b32";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
+  const BUILD = "b31";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
   const AX_LEN = 0.5;              // 每根轴半长；MindAR 中目标平面宽度≈1
   const num = (k, d) => { const v = parseFloat(params.get(k)); return isNaN(v) ? d : v; };
   const tune = { px: num("px", 0), py: num("py", 0), pz: num("pz", 0), sc: num("sc", 1) };
@@ -806,7 +806,7 @@
     yawDeg = DEFAULT_YAW; pitchDeg = 0;
     spinOffset = 0; spinT = 0; spinPaused = false;
     spinHoldUntil = performance.now() + SETTLE_MS;
-    prevRawOk = false; vFilt = 0; wFilt = 0; stillFrames = 0; lastMoveAt = performance.now();  // 换页后先跟 0.42s 落位，再冻结
+    prevRawOk = false; vFilt = 0; wFilt = 0; stillFrames = 0; lastMoveAt = 0;  // 换页后位姿重置，别把上一页的速度带过来
     savePose();
     applyPose();
   }
@@ -1021,18 +1021,18 @@
   // 同一实验下这种写法的每帧位移从 4.90mm 降到 0.82mm。
   const SMOOTH_TAU = Math.max(num("smooth", 0.30), 0.02); // 时间常数：越大越稳、越迟
   const SMOOTH_TAU_S = 0.12;                              // 缩放只做轻度低通：尺寸本该是常数，别让它"呼吸"
-  // ---------- 位姿稳定器 v2（b32）：静止时完全冻结，动起来才跟随 ----------
+  // ---------- 位姿稳定器 v2（b31）：静止时"钉住"，只留极慢自纠 ----------
   // 旧版用固定死区：位姿一越过死区就跟、跟完又冻住，看起来就是每秒抖几次的"锯齿"。
-  // 现在改成按"速度"判断：支架/手不动时估计器噪声均值≈0（来回抵消），静止态直接冻结；
+  // 现在改成按"速度"判断：支架/手不动时估计器噪声均值≈0（来回抵消），被压到几乎零；
   // 真的在动（拿书、挪手机）时速度持续同向，立刻切"跟随"，不会拖影。
   // 单位换算：_s.x ≈ 一页宽对应的世界单位，所以位移/速度都除以它 → 页宽、页宽/秒。
-  const STILL_VMAX = Math.max(num("vstill", 0), 0);       // 静止态自纠速度上限（页宽/秒）：默认 0=完全冻结
-  const STILL_WMAX = Math.max(num("wstill", 0), 0);       // 静止态自纠角速度上限（度/秒）：默认 0=完全冻结
-  const MOVE_VTH   = Math.max(num("vmove", 0.20), 0);     // 判定"真的在动"的速度阈值（页宽/秒）≈4cm/s
-  const MOVE_WTH   = Math.max(num("wmove", 25), 0);       // 同上，角速度阈值（度/秒）
-  const JUMP_P     = Math.max(num("jump", 0.15), 0);      // 单帧大跳（页宽）→ 立刻当运动
+  const STILL_VMAX = Math.max(num("vstill", 0.010), 0);   // 静止态自纠速度上限（页宽/秒）≈2mm/s
+  const STILL_WMAX = Math.max(num("wstill", 0.15), 0);     // 静止态自纠角速度上限（度/秒）
+  const MOVE_VTH   = Math.max(num("vmove", 0.12), 0);     // 判定"真的在动"的速度阈值（页宽/秒）≈2.5cm/s
+  const MOVE_WTH   = Math.max(num("wmove", 12), 0);       // 同上，角速度阈值（度/秒）
+  const JUMP_P     = Math.max(num("jump", 0.08), 0);      // 单帧大跳（页宽）→ 立刻当运动
   const VEL_TAU    = 0.22;                                // 速度估计的低通时间常数
-  const MOVE_HOLD  = Math.max(num("mhold", 420), 0);      // 判定运动后保持"跟随"的毫秒数
+  const MOVE_HOLD  = Math.max(num("mhold", 260), 0);      // 判定运动后保持"跟随"的毫秒数
   const MOVE_TAU   = Math.max(num("mtau", 0.16), 0.03);   // 跟随态的时间常数
   const _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
   const _sp = new THREE.Vector3(), _sq = new THREE.Quaternion(), _ss = new THREE.Vector3();
@@ -1076,21 +1076,18 @@
         const k = 1 - Math.exp(-dt / MOVE_TAU);              // 跟随态：快、但仍然连续
         _sp.lerp(_p, k);
         _sq.slerp(_q, k);
-        _ss.lerp(_s, 1 - Math.exp(-dt / SMOOTH_TAU_S));      // 尺寸只在跟随态更新，静止时完全不动
       } else {
-        // 2) 静止态：位姿彻底冻结（默认 vstill/wstill = 0），画面一帧都不许变
+        // 2) 静止态：只允许"极慢自纠"，任何高频抖动都进不了画面
         stillFrames++;
-        if (STILL_VMAX > 0) {
-          const maxStep = STILL_VMAX * pageU * dt;
-          const d = _sp.distanceTo(_p);
-          if (d > 1e-6) _sp.lerp(_p, Math.min(1, maxStep / d));
-        }
-        if (STILL_WMAX > 0) {
-          const ang = 2 * Math.acos(Math.min(1, Math.abs(_q.dot(_sq)))) * 180 / Math.PI;
-          const maxAng = STILL_WMAX * dt;
-          if (ang > 1e-6) _sq.slerp(_q, Math.min(1, maxAng / ang));
-        }
+        const maxStep = STILL_VMAX * pageU * dt;
+        const d = _sp.distanceTo(_p);
+        if (d > 1e-6) _sp.lerp(_p, Math.min(1, maxStep / d));
+        const ang = 2 * Math.acos(Math.min(1, Math.abs(_q.dot(_sq)))) * 180 / Math.PI;
+        const maxAng = STILL_WMAX * dt;
+        if (ang > 1e-6) _sq.slerp(_q, Math.min(1, maxAng / ang));
       }
+      // 缩放：轻度低通（近似锁死），避免看起来在放大缩小
+      _ss.lerp(_s, 1 - Math.exp(-dt / SMOOTH_TAU_S));
     }
     _pr.copy(_p); _pq.copy(_q); prevRawOk = true;
     m.compose(_sp, _sq, _ss);
