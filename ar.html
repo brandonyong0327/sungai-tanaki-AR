@@ -240,7 +240,7 @@
 
   // ---------- 调试模式：?axes=1 显示书页锚点坐标轴 + 目标平面 ----------
   const DEBUG_AXES = params.get("axes") === "1" || params.get("debug") === "1";
-  const BUILD = "b37";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
+  const BUILD = "b38";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
   const AX_LEN = 0.5;              // 每根轴半长；MindAR 中目标平面宽度≈1
   const num = (k, d) => { const v = parseFloat(params.get(k)); return isNaN(v) ? d : v; };
   const tune = { px: num("px", 0), py: num("py", 0), pz: num("pz", 0), sc: num("sc", 1) };
@@ -1062,6 +1062,53 @@
   let prevRawOk = false, vFilt = 0, wFilt = 0, lastMoveAt = 0, stillFrames = 0;
   let smoothReady = false, smoothAnchor = null, smoothLast = performance.now(), smoothFrames = 0;
 
+  // ---------- 重力锁平面（b38）----------
+  // 病根：追踪器估的"书页平面"会偏，12 页里有几页会歪（模型像斜插起来）。
+  // 书本来就平放在桌上，所以用手机重力把页面法线钉到真实竖直方向，只保留追踪给出的偏航。
+  // 这样：1) 任何页都不会歪；2) 平面法线不再随估计漂移 → 也少了一大半抖。
+  // ?grav=0 可关掉退回纯追踪；没拿到重力数据（或算不出偏航）时自动退回纯追踪。
+  const GRAVITY_LOCK = params.get("grav") !== "0";
+  let gravUp = null, gravAt = 0, gravLogged = false;
+  const _gx = new THREE.Vector3(), _gy = new THREE.Vector3(), _gw = new THREE.Vector3();
+  const _gm = new THREE.Matrix4(), _gq = new THREE.Quaternion();
+  (function bindGravity() {
+    const zee = new THREE.Vector3(0, 0, 1);
+    const euler = new THREE.Euler();
+    const q0 = new THREE.Quaternion();
+    const q1 = new THREE.Quaternion(-Math.SQRT1_2, 0, 0, Math.SQRT1_2);   // 绕 X 轴 -90°
+    const onOrient = (e) => {
+      if (e.alpha == null || e.beta == null || e.gamma == null) return;
+      const orient = ((screen.orientation && screen.orientation.angle) ?? window.orientation ?? 0) * Math.PI / 180;
+      euler.set(e.beta * Math.PI / 180, e.alpha * Math.PI / 180, -e.gamma * Math.PI / 180, "YXZ");
+      const qw = new THREE.Quaternion().setFromEuler(euler);
+      qw.multiply(q1);
+      qw.multiply(q0.setFromAxisAngle(zee, -orient));
+      // 设备坐标 → 相机坐标：世界"上"方向出现在相机里的方向
+      const up = new THREE.Vector3(0, 1, 0).applyQuaternion(qw.invert());
+      if (!isFinite(up.x) || up.lengthSq() < 1e-6) return;
+      up.normalize();
+      if (gravUp) gravUp.lerp(up, 0.25).normalize();   // 传感器本身有噪声，轻度低通
+      else gravUp = up.clone();
+      gravAt = performance.now();
+      if (!gravLogged) { gravLogged = true; logEv("GRAV ok"); }
+    };
+    window.addEventListener("deviceorientationabsolute", onOrient, true);
+    window.addEventListener("deviceorientation", onOrient, true);
+  })();
+  // 用重力把锚点姿态"压平"：法线 = 世界上方，偏航沿用追踪的 X 轴投影
+  function gravityLocked(q) {
+    if (!gravUp) return null;
+    if (performance.now() - gravAt > 4000) return null;      // 重力数据断了就别硬用
+    _gx.set(1, 0, 0).applyQuaternion(q);
+    _gy.copy(gravUp);
+    _gx.addScaledVector(_gy, -_gx.dot(_gy));                  // X 投到水平面上
+    if (_gx.lengthSq() < 0.05) return null;                   // 追踪方向几乎竖直 → 偏航算不出来
+    _gx.normalize();
+    _gw.copy(_gy).cross(_gx);                                 // y = up × x
+    _gm.makeBasis(_gx, _gw, _gy);                             // 列 = (x, y, z=up)，右手系
+    return _gq.setFromRotationMatrix(_gm);
+  }
+
   function smoothAnchorPose() {
     const now = performance.now();
     const dt = Math.min(Math.max((now - smoothLast) / 1000, 1 / 240), 0.1);
@@ -1076,6 +1123,11 @@
     // 模型被转到侧面对准镜头 → 看起来"完全消失"（本机复现已确认）。
     m.decompose(_p, _q, _s);
     if (!isFinite(_p.x) || !isFinite(_q.w) || !isFinite(_s.x) || _s.x < 1e-6) { smoothReady = false; return; }
+    // 重力锁：把"歪掉的书页平面"掰回真实水平（只保留偏航），12 页都不会斜
+    if (GRAVITY_LOCK) {
+      const qc = gravityLocked(_q);
+      if (qc) _q.copy(qc);
+    }
     if (STAB_MODE === 4 || !smoothReady) {
       _sp.copy(_p); _sq.copy(_q); _ss.copy(_s); smoothReady = true;
       prevRawOk = false; vFilt = 0; wFilt = 0; stillFrames = 0;
