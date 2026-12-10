@@ -240,7 +240,7 @@
 
   // ---------- 调试模式：?axes=1 显示书页锚点坐标轴 + 目标平面 ----------
   const DEBUG_AXES = params.get("axes") === "1" || params.get("debug") === "1";
-  const BUILD = "b29";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
+  const BUILD = "b30";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
   const AX_LEN = 0.5;              // 每根轴半长；MindAR 中目标平面宽度≈1
   const num = (k, d) => { const v = parseFloat(params.get(k)); return isNaN(v) ? d : v; };
   const tune = { px: num("px", 0), py: num("py", 0), pz: num("pz", 0), sc: num("sc", 1) };
@@ -484,6 +484,8 @@
     const out = new THREE.Box3();
     const tmp = new THREE.Box3();
     const m = new THREE.Matrix4();
+    let plate = null;   // "地块"= 单个 mesh 里地面面积最大的那个（树/人物伸出去不算）
+    const sz = new THREE.Vector3();
     obj.traverse(n => {
       const g = n.geometry;
       if (!g) return;
@@ -495,8 +497,19 @@
       // （追踪/动画在后台跑久了偶尔会脏一格，之前的表现就是模型缩成 NaN 直接消失）
       if (!isFinite(tmp.min.x + tmp.min.y + tmp.min.z + tmp.max.x + tmp.max.y + tmp.max.z)) { logEv("skipNaN"); return; }
       out.union(tmp);
+      tmp.getSize(sz);
+      const area = sz.x * sz.z;
+      if (!plate || area > plate.area) {
+        plate = {
+          area: area,
+          x: sz.x, z: sz.z,
+          cx: (tmp.min.x + tmp.max.x) / 2,
+          cz: (tmp.min.z + tmp.max.z) / 2,
+          minY: tmp.min.y
+        };
+      }
     });
-    return out;
+    return { box: out, plate: plate };
   }
 
   // 页面上的一圈柔和阴影：模型落页时唯一的"接触证据"，没有它就一定看着像飘着
@@ -546,7 +559,7 @@
 
   // 摆位核心：直立时底面贴在书页上；平躺时当作"从上往下看"的地图
   // 包围盒只算一次并缓存，手势拖动时只重算摆位（applyPose），保持 60fps
-  const poseCache = { el: null, size: null, ctr: null, minY: 0 };
+  const poseCache = { el: null, size: null, ctr: null, minY: 0, plate: null };
   function normalizeModel(el, force) {
     if (!el) return;
     const obj = el.getObject3D("mesh");
@@ -554,13 +567,15 @@
     // 只在这个模型第一次到位时量一次；之后切页回来直接用量好的值。
     // 之前每次切页都重新量，追踪/动画跑久了包围盒会量出 NaN，scale 被写成 NaN，模型就凭空消失。
     if (force || !el.__fit) {
-      const box = modelLocalBox(obj);
+      const res = modelLocalBox(obj);
+      const box = res.box;
       const finite = !box.isEmpty() && [box.min.x, box.min.y, box.min.z, box.max.x, box.max.y, box.max.z].every(v => isFinite(v));
       if (finite) {
         el.__fit = {
           size: box.getSize(new THREE.Vector3()),
           ctr:  box.getCenter(new THREE.Vector3()),
           minY: box.min.y,
+          plate: res.plate,          // 地块尺寸/中心：缩放和摆位都用它，别被伸出去的树带偏
         };
       }
     }
@@ -570,23 +585,32 @@
     poseCache.size = fit.size;
     poseCache.ctr  = fit.ctr;
     poseCache.minY = fit.minY;
-    logEv("norm" + [fit.size.x, fit.size.y, fit.size.z].map(v => v.toFixed(2)).join("/"));
+    poseCache.plate = fit.plate || null;
+    logEv("norm" + [fit.size.x, fit.size.y, fit.size.z].map(v => v.toFixed(2)).join("/") +
+      (fit.plate ? " plate" + [fit.plate.x, fit.plate.z].map(v => v.toFixed(2)).join("/") : ""));
     applyPose();
   }
 
   function applyPose() {
     const el = poseCache.el, size = poseCache.size, ctr = poseCache.ctr;
+    const plate = poseCache.plate;
     if (!el || !size) return;
+    // 地块（terrain base）才是"模型在页面上的实际占地"：每页统一按它缩放，
+    // 否则树/河道伸出地块的那些页会被整体缩小，出现"每页 size 不一样"。
+    const foot = plate ? Math.max(plate.x, plate.z) : Math.max(size.x, size.z);
+    const cx = plate ? plate.cx : ctr.x;
+    const cz = plate ? plate.cz : ctr.z;
+    const by = plate ? plate.minY : poseCache.minY;
 
     let s;
     if (uprightMode) {
       // 先按"占地面积"贴满页宽，再压一下高度，避免个别模型高得像柱子
-      s = (AR_TARGET_SIZE * tune.sc) / Math.max(size.x, size.z, 1e-6);
+      s = (AR_TARGET_SIZE * tune.sc) / Math.max(foot, 1e-6);
       // 高度上限也跟着缩放走，否则放大到一定程度就被这一行卡死，表现为"再放大不动了"
       const hCap = AR_MAX_HEIGHT * Math.max(tune.sc, 1);
       if (size.y * s > hCap) s = hCap / Math.max(size.y, 1e-6);
     } else {
-      s = (AR_TARGET_SIZE * tune.sc) / Math.max(size.x, size.y, size.z, 1e-6);
+      s = (AR_TARGET_SIZE * tune.sc) / Math.max(foot, size.y, 1e-6);
     }
     el.setAttribute("scale", { x: s, y: s, z: s });
 
@@ -595,14 +619,14 @@
       // 于是底面就是书页平面，看起来像从页面里长出来
       el.setAttribute("rotation", { x: 90, y: 0, z: 0 });
       el.setAttribute("position", {
-        x: -ctr.x * s + tune.px,
-        y:  ctr.z * s + tune.py,
-        z: -poseCache.minY * s + Z_LIFT + tune.pz - SIT
+        x: -cx * s + tune.px,
+        y:  cz * s + tune.py,
+        z: -by * s + Z_LIFT + tune.pz - SIT
       });
     } else {
       el.setAttribute("rotation", { x: 0, y: 0, z: 0 });
       el.setAttribute("position", {
-        x: -ctr.x * s + tune.px,
+        x: -cx * s + tune.px,
         y: -ctr.y * s + tune.py,
         z: Z_LIFT + tune.pz - SIT
       });
@@ -619,7 +643,7 @@
         z: hC * (1 - Math.cos(th))
       });
     }
-    syncShadow(size, s);
+    syncShadow(plate || size, s);   // 阴影跟着地块走，别跟着伸出去的树变宽
   }
 
   // ---------- 调试坐标轴：锚点原点 + X/Y/Z 三根线 + 目标平面 ----------
