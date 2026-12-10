@@ -240,7 +240,7 @@
 
   // ---------- 调试模式：?axes=1 显示书页锚点坐标轴 + 目标平面 ----------
   const DEBUG_AXES = params.get("axes") === "1" || params.get("debug") === "1";
-  const BUILD = "b34";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
+  const BUILD = "b35";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
   const AX_LEN = 0.5;              // 每根轴半长；MindAR 中目标平面宽度≈1
   const num = (k, d) => { const v = parseFloat(params.get(k)); return isNaN(v) ? d : v; };
   const tune = { px: num("px", 0), py: num("py", 0), pz: num("pz", 0), sc: num("sc", 1) };
@@ -420,6 +420,11 @@
   // 否则单指上下误拖会把模型掰歪，而且 savePose 存着、整场都歪着（就是"倾斜"的来源）。
   const PITCH_REST = (params.has("pitch") && isFinite(+params.get("pitch")))
     ? Math.max(-PITCH_LIMIT, Math.min(PITCH_LIMIT, +params.get("pitch"))) : 0;
+  // 俯仰自动回正：必须"超过 PITCH_IDLE_MS 毫秒没碰过模型"才开始，回正过程也放慢，
+  // 这样你拖起来看俯角时它不会跟你抢，松手一会儿才自己慢慢摆平。
+  const PITCH_IDLE_MS = Math.max(num("pidle", 3000), 0);
+  const PITCH_REST_TAU = Math.max(num("prest", 1.2), 0.1);   // 回正的时间常数（越大越慢）
+  let lastTouchAt = 0;                                       // 最后一次碰模型/屏幕（拖、捏、松手）
   let autoSpin = true;                 // 自转默认开启（?spin=0 可关）
   const SPIN_DPS = num("dps", 15);      // 整圈自转速度：度/秒（15°/s ≈ 24 秒一圈）
   let spinHoldUntil = 0;               // 手势操作后暂停自转的时间点
@@ -968,10 +973,10 @@
         }
         currentPivot.setAttribute("rotation", { x: pitchDeg, y: 0, z: yawDeg + spinOffset });
       }
-      // 俯仰回正：单指上下拖只当"临时看角度"，松手 0.25s 后自动爬回 PITCH_REST（默认 0°）
+      // 俯仰回正：只有"超过 PITCH_IDLE_MS 没碰过"才开始，而且慢慢爬回 PITCH_REST（默认 0°）
       // 否则一次误拖就把模型永久掰歪（就是"模型斜插起来"的来源），还会一直存着
-      if (!drag && Math.abs(pitchDeg - PITCH_REST) > 0.02) {
-        const kz = 1 - Math.exp(-dt / 0.30);
+      if (!drag && (now - lastTouchAt) > PITCH_IDLE_MS && Math.abs(pitchDeg - PITCH_REST) > 0.02) {
+        const kz = 1 - Math.exp(-dt / PITCH_REST_TAU);
         pitchDeg += (PITCH_REST - pitchDeg) * kz;
         if (Math.abs(pitchDeg - PITCH_REST) < 0.02) pitchDeg = PITCH_REST;
         if (currentPivot) currentPivot.setAttribute("rotation", { x: pitchDeg, y: 0, z: yawDeg + spinOffset });
@@ -1317,9 +1322,11 @@
     // 不自转相位归零：整圈转的时候，手一碰就跳回正面会很跳
     drag = { x0: x, y0: y, yaw0: yawDeg, pitch0: pitchDeg, px0: tune.px, py0: tune.py, move: moveMode };
     spinHoldUntil = performance.now() + SPIN_HOLD_MS;
+    lastTouchAt = performance.now();
   }
   function moveDrag(x, y) {
     if (!drag) return;
+    lastTouchAt = performance.now();
     if (drag.move) {
       // 移动模式：单指上下左右平移，只改页平面内的 px / py
       const unit = 1.35 / Math.max(window.innerHeight, 320);
@@ -1336,16 +1343,19 @@
   function endDrag() {
     if (!drag) return;
     drag = null;
+    lastTouchAt = performance.now();   // 松手也算一次触碰：从这一刻起算"闲置 3 秒"
     savePose();
   }
   function zoomBy(k) {
     tune.sc = clamp(tune.sc * k, SC_MIN, SC_MAX);
+    lastTouchAt = performance.now();
     applyPose();
     spinHoldUntil = performance.now() + SPIN_HOLD_MS;
   }
 
   document.addEventListener("touchstart", (e) => {
     if (isUI(e.target)) { armUI(); return; }
+    lastTouchAt = performance.now();   // 碰屏幕就算：回正计时从这里重新开始
     if (!currentPivot) return;
     spinHoldUntil = performance.now() + SPIN_HOLD_MS;
     if (e.touches.length === 2) {
