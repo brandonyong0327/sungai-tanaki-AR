@@ -1027,10 +1027,10 @@
   // 真的在动（拿书、挪手机）时速度持续同向，立刻切"跟随"，不会拖影。
   // 单位换算：_s.x ≈ 一页宽对应的世界单位，所以位移/速度都除以它 → 页宽、页宽/秒。
   const STILL_VMAX = Math.max(num("vstill", 0.010), 0);   // 静止态自纠速度上限（页宽/秒）≈2mm/s
-  const STILL_WMAX = Math.max(num("wstill", 0.4), 0);     // 静止态自纠角速度上限（度/秒）
+  const STILL_WMAX = Math.max(num("wstill", 0.15), 0);     // 静止态自纠角速度上限（度/秒）
   const MOVE_VTH   = Math.max(num("vmove", 0.12), 0);     // 判定"真的在动"的速度阈值（页宽/秒）≈2.5cm/s
   const MOVE_WTH   = Math.max(num("wmove", 12), 0);       // 同上，角速度阈值（度/秒）
-  const JUMP_P     = Math.max(num("jump", 0.04), 0);      // 单帧大跳（页宽）→ 立刻当运动
+  const JUMP_P     = Math.max(num("jump", 0.08), 0);      // 单帧大跳（页宽）→ 立刻当运动
   const VEL_TAU    = 0.22;                                // 速度估计的低通时间常数
   const MOVE_HOLD  = Math.max(num("mhold", 260), 0);      // 判定运动后保持"跟随"的毫秒数
   const MOVE_TAU   = Math.max(num("mtau", 0.16), 0.03);   // 跟随态的时间常数
