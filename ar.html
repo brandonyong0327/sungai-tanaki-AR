@@ -240,7 +240,7 @@
 
   // ---------- 调试模式：?axes=1 显示书页锚点坐标轴 + 目标平面 ----------
   const DEBUG_AXES = params.get("axes") === "1" || params.get("debug") === "1";
-  const BUILD = "b39";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
+  const BUILD = "b40";             // 版本水印：改一次 ar.html 就换一个号，方便确认手机上是否是新版
   const AX_LEN = 0.5;              // 每根轴半长；MindAR 中目标平面宽度≈1
   const num = (k, d) => { const v = parseFloat(params.get(k)); return isNaN(v) ? d : v; };
   const tune = { px: num("px", 0), py: num("py", 0), pz: num("pz", 0), sc: num("sc", 1) };
@@ -1054,11 +1054,9 @@
   const STILL_TAU_P = Math.max(num("ptau", 2.0), 0.05);    // 静止态：位置（越大越死）
   const STILL_TAU_R = Math.max(num("rtau", 3.0), 0.05);    // 静止态：旋转（倾角自纠速度）
   const SCALE_LOCK_TOL = 0.08;                             // 缩放变化小于 8% 一律不动
-  const STILL_HOLD_P = Math.max(num("holdp", 0.020), 0.001); // 静止锁：位置偏差超过 2% 页宽（≈3mm）才考虑解锁
-  const STILL_HOLD_R = Math.max(num("holdr", 1.0), 0.05);    // 静止锁：角度偏差超过 1.0° 才考虑解锁
-  const STILL_HOLD_N = Math.max(num("holdn", 6), 1);         // 且要连续 6 帧（≈100ms）都超，单帧噪声不算
-  const STILL_DZ_P = 0.004;                                // 旧参数（保留，?stab= 调试用）
-  const STILL_DZ_R = 0.12;
+  const STILL_DZ_P = Math.max(num("dzp", 0.009), 0.0005);  // 静止死区：位置偏差 < 0.9% 页宽（≈1.3mm）完全不理
+  const STILL_DZ_R = Math.max(num("dzr", 0.30), 0.01);     // 静止死区：角度偏差 < 0.3° 完全不理
+  const STILL_HOLD_P = 0.020, STILL_HOLD_R = 1.0, STILL_HOLD_N = 6;  // 旧参数，b40 起不再使用
   const _p = new THREE.Vector3(), _q = new THREE.Quaternion(), _s = new THREE.Vector3();
   const _sp = new THREE.Vector3(), _sq = new THREE.Quaternion(), _ss = new THREE.Vector3();
   const _pr = new THREE.Vector3(), _pq = new THREE.Quaternion();
@@ -1090,7 +1088,7 @@
       const up = new THREE.Vector3(0, 1, 0).applyQuaternion(qw.invert());
       if (!isFinite(up.x) || up.lengthSq() < 1e-6) return;
       up.normalize();
-      if (gravUp) gravUp.lerp(up, 0.25).normalize();   // 传感器本身有噪声，轻度低通
+      if (gravUp) gravUp.lerp(up, 0.10).normalize();   // 传感器本身有噪声：走 0.1 的低通，别让"上"方向自己晃
       else gravUp = up.clone();
       gravAt = performance.now();
       if (!gravLogged) { gravLogged = true; logEv("GRAV ok"); }
@@ -1157,20 +1155,17 @@
         _sq.slerp(_q, kr);
         _ss.lerp(_s, 1 - Math.exp(-dt / 0.25));
       } else {
-        // 静止态：硬锁（b39）。原来用"超长 tau 慢慢跟"，噪声虽然被压到两三成，但一直在动 → 看久了就是"抖一点点"。
-        // 现在干脆不跟：只在偏差持续超过阈值时解锁（必须是"连续多帧都超"，单帧噪声超了不算），
-        // 解锁后用跟随态的快 tau 平滑追上去，追到偏差回落就重新锁死。静止时画面字面意义上完全不动。
-        const dzP = STILL_HOLD_P * pageU;
-        const dp = _sp.distanceTo(_p);
+        // 静止态（b40）：连续吸附，永不"锁/解锁"跳变。
+        // b39 用硬锁+快追，本质是"憋一会儿、猛跳一下"，肉眼就是更抖 —— 撤掉。
+        // 现在：死区挡住噪声；越过死区的部分用"越静越死"的时间常数平滑靠近，
+        // 停得越久 tau 越大（2s → 6s），所以既不会突然跳，也不会长时间缓慢呼吸。
+        const age = Math.min((now - lastMoveAt) / 1000, 6);
+        const tauP = STILL_TAU_P * (1 + Math.min(2, age / 1.5));
+        const tauR = STILL_TAU_R * (1 + Math.min(2, age / 1.5));
+        const dzP = STILL_DZ_P * pageU;
+        if (_sp.distanceTo(_p) > dzP) _sp.lerp(_p, 1 - Math.exp(-dt / tauP));
         const angDeg = 2 * Math.acos(Math.min(1, Math.abs(_sq.dot(_q)))) * 180 / Math.PI;
-        if (dp > dzP || angDeg > STILL_HOLD_R) stillOut++; else if (stillOut > 0) stillOut--;
-        if (stillOut >= STILL_HOLD_N) {
-          const kp = 1 - Math.exp(-dt / MOVE_TAU_P);
-          const kr = 1 - Math.exp(-dt / MOVE_TAU_R);
-          _sp.lerp(_p, kp);
-          _sq.slerp(_q, kr);
-          lastMoveAt = now;                     // 追的时候算"在动"，保持连续不拖影
-        }
+        if (angDeg > STILL_DZ_R) _sq.slerp(_q, 1 - Math.exp(-dt / tauR));
         // 缩放锁死：只有整体变化超过 8%（换页/手机明显换距离）才重新取一次
         if (Math.abs(_s.x / Math.max(_ss.x, 1e-6) - 1) > SCALE_LOCK_TOL) _ss.copy(_s);
       }
